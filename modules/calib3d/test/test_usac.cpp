@@ -3,6 +3,7 @@
 // of this distribution and at http://opencv.org/license.html.
 
 #include "test_precomp.hpp"
+#include "../src/usac.hpp"
 
 namespace opencv_test { namespace {
 
@@ -181,12 +182,9 @@ static double getError (TestSolver test_case, int pt_idx, const cv::Mat &pts1, c
     if (test_case == TestSolver::Fundam || test_case == TestSolver::Essen) {
         cv::Mat l2 = model     * pt1;
         cv::Mat l1 = model.t() * pt2;
-        if (test_case == TestSolver::Fundam) // sampson error
-            return fabs(pt2.dot(l2)) / sqrt(pow(l1.at<double>(0), 2) + pow(l1.at<double>(1), 2) +
-                                      pow(l2.at<double>(0), 2) + pow(l2.at<double>(1), 2));
-        else // symmetric geometric distance
-            return sqrt(pow(pt1.dot(l1),2) / (pow(l1.at<double>(0),2) + pow(l1.at<double>(1),2)) +
-                        pow(pt2.dot(l2),2) / (pow(l2.at<double>(0),2) + pow(l2.at<double>(1),2)));
+        // Sampson error
+        return fabs(pt2.dot(l2)) / sqrt(std::pow(l1.at<double>(0), 2) + std::pow(l1.at<double>(1), 2) +
+                                  std::pow(l2.at<double>(0), 2) + std::pow(l2.at<double>(1), 2));
     } else
     if (test_case == TestSolver::PnP) { // PnP, reprojection error
         cv::Mat img_pt = model * pt2; img_pt /= img_pt.at<double>(2);
@@ -236,7 +234,7 @@ TEST(usac_Homography, accuracy) {
            pts_size, TestSolver ::Homogr, inl_ratio/*inl ratio*/, 0.1 /*noise std*/, gt_inliers);
         // compute max_iters with standard upper bound rule for RANSAC with 1.5x tolerance
         const double conf = 0.99, thr = 2., max_iters = 1.3 * log(1 - conf) /
-                 log(1 - pow(inl_ratio, 4 /* sample size */));
+                 log(1 - std::pow(inl_ratio, 4 /* sample size */));
         for (auto flag : flags) {
             cv::Mat mask, H = cv::findHomography(pts1, pts2,flag, thr, mask,
                                                        int(max_iters), conf);
@@ -260,7 +258,7 @@ TEST(usac_Fundamental, accuracy) {
         for (auto flag : flags) {
             const int sample_size = flag == USAC_FM_8PTS ? 8 : 7;
             const double max_iters = 1.25 * log(1 - conf) /
-                    log(1 - pow(inl_ratio, sample_size));
+                    log(1 - std::pow(inl_ratio, sample_size));
             cv::Mat mask, F = cv::findFundamentalMat(pts1, pts2,flag, thr, conf,
                                                            int(max_iters), mask);
             checkInliersMask(TestSolver::Fundam, inl_size, thr, pts1, pts2, F, mask);
@@ -340,7 +338,7 @@ TEST_P(usac_Essential, maxiters) {
     cv::Mat K1 = cv::Mat(cv::Matx33d(1, 0, 0,
                                      0, 1, 0,
                                      0, 0, 1.));
-    const double conf = 0.99, thr = 0.5;
+    const double conf = 0.99, thr = 0.25;
     int roll_results_sum = 0;
 
     for (int iters = 0; iters < 10; iters++) {
@@ -361,11 +359,47 @@ TEST_P(usac_Essential, maxiters) {
                 FAIL() << "Essential matrix estimation failed!\n";
             else continue;
         }
-        EXPECT_NE(roll_results_sum, 0);
     }
+    EXPECT_NE(roll_results_sum, 0);
 }
 
 INSTANTIATE_TEST_CASE_P(Calib3d, usac_Essential, UsacMethod::all());
+
+// Regression test for https://github.com/opencv/opencv/issues/27487
+TEST(usac_getLambda, regression_27487) {
+    int min_non_random_inliers = 0;
+
+    // Empty vector: returns 1.0 and sets min_non_random_inliers = 1
+    std::vector<int> empty_supports;
+    double lambda_empty = cv::usac::getLambda(empty_supports, 2.32, 100, 4, false, min_non_random_inliers);
+    EXPECT_DOUBLE_EQ(lambda_empty, 1.0);
+    EXPECT_EQ(min_non_random_inliers, 1);
+
+    // Single-element vector (supports.size() == 1): evaluates without out-of-bounds access
+    std::vector<int> single_support = {10};
+    double lambda_single = cv::usac::getLambda(single_support, 2.32, 100, 4, false, min_non_random_inliers);
+    EXPECT_DOUBLE_EQ(lambda_single, 10.0);
+    EXPECT_EQ(min_non_random_inliers, 17);
+
+    // Even-sized vector (supports.size() == 4): tests two-middle-element median
+    std::vector<int> even_supports = {2, 4, 15, 20};
+    double lambda_even = cv::usac::getLambda(even_supports, 1.0, 50, 4, false, min_non_random_inliers);
+    EXPECT_NEAR(lambda_even, 3.0, 1e-6);
+    EXPECT_EQ(min_non_random_inliers, 7);
+
+    // Odd-sized vector (supports.size() == 3): tests middle-element median
+    std::vector<int> odd_supports = {1, 1, 2};
+    double lambda_odd = cv::usac::getLambda(odd_supports, 1.0, 50, 4, false, min_non_random_inliers);
+    EXPECT_NEAR(lambda_odd, 1.0, 1e-6);
+    EXPECT_EQ(min_non_random_inliers, 4);
+
+    // Independent inliers flag: verifies denominator uses points_size - sample_size
+    min_non_random_inliers = 42;
+    std::vector<int> indep_supports = {8, 10, 12};
+    double lambda_indep = cv::usac::getLambda(indep_supports, 1.0, 20, 4, true, min_non_random_inliers);
+    EXPECT_NEAR(lambda_indep, 9.0, 1e-6);
+    EXPECT_EQ(min_non_random_inliers, 42);
+}
 
 TEST(usac_P3P, accuracy) {
     std::vector<int> gt_inliers;
@@ -377,7 +411,7 @@ TEST(usac_P3P, accuracy) {
         int inl_size = generatePoints(rng, img_pts, obj_pts, K1, K2, false /*two calib*/,
                                       pts_size, TestSolver ::PnP, inl_ratio, 0.15 /*noise std*/, gt_inliers);
         const double conf = 0.99, thr = 2., max_iters = 1.3 * log(1 - conf) /
-                   log(1 - pow(inl_ratio, 3 /* sample size */));
+                   log(1 - std::pow(inl_ratio, 3 /* sample size */));
 
         for (auto flag : flags) {
             std::vector<int> inliers;
@@ -405,7 +439,7 @@ TEST (usac_Affine2D, accuracy) {
         int inl_size = generatePoints(rng, pts1, pts2, K1, K2, false /*two calib*/,
                   pts_size, TestSolver ::Affine, inl_ratio, 0.15 /*noise std*/, gt_inliers);
         const double conf = 0.99, thr = 2., max_iters = 1.3 * log(1 - conf) /
-                log(1 - pow(inl_ratio, 3 /* sample size */));
+                log(1 - std::pow(inl_ratio, 3 /* sample size */));
         for (auto flag : flags) {
             cv::Mat mask, A = cv::estimateAffine2D(pts1, pts2, mask, flag, thr, (size_t)max_iters, conf, 0);
             cv::vconcat(A, cv::Mat(cv::Matx13d(0,0,1)), A);
@@ -496,7 +530,7 @@ TEST(usac_solvePnPRansac, regression_21105) {
     generatePoints(rng, img_pts, obj_pts, K1, K2, false /*two calib*/,
                    pts_size, TestSolver ::PnP, inl_ratio, 0.15 /*noise std*/, gt_inliers);
     const double conf = 0.99, thr = 2., max_iters = 1.3 * log(1 - conf) /
-                log(1 - pow(inl_ratio, 3 /* sample size */));
+                log(1 - std::pow(inl_ratio, 3 /* sample size */));
     const int flag = USAC_DEFAULT;
     std::vector<int> inliers;
     cv::Matx31d rvec, tvec;

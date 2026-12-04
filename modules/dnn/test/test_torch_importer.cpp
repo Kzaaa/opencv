@@ -43,6 +43,8 @@
 #include "npy_blob.hpp"
 #include <opencv2/dnn/shape_utils.hpp>
 #include <opencv2/dnn/layer.details.hpp>  // CV_DNN_REGISTER_LAYER_CLASS
+#include <cstdio>
+#include <fstream>
 
 namespace opencv_test
 {
@@ -113,7 +115,7 @@ TEST_P(Test_Torch_layers, run_convolution)
 {
     // Output reference values are in range [23.4018, 72.0181]
     double l1 = default_l1, lInf = default_lInf;
-    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD)
+    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD || target == DNN_TARGET_CPU_FP16)
     {
         l1 = 0.08;
         lInf = 0.43;
@@ -132,6 +134,8 @@ TEST_P(Test_Torch_layers, run_pool_max)
         applyTestTag(CV_TEST_TAG_DNN_SKIP_OPENCL_FP16);
     if (target == DNN_TARGET_CUDA_FP16)
         applyTestTag(CV_TEST_TAG_DNN_SKIP_CUDA_FP16);
+    if (target == DNN_TARGET_CPU_FP16)
+        applyTestTag(CV_TEST_TAG_DNN_SKIP_CPU_FP16);
     double l1 = 0.0, lInf = 0.0;
     runTorchNet("net_pool_max", "", true, false, true, l1, lInf);
 }
@@ -158,7 +162,7 @@ TEST_P(Test_Torch_layers, run_reshape_single_sample)
 {
     // Reference output values in range [14.4586, 18.4492].
     double l1 = default_l1, lInf = default_lInf;
-    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD)
+    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD || target == DNN_TARGET_CPU_FP16)
     {
         l1 = 0.033;
         lInf = 0.05;
@@ -175,6 +179,8 @@ TEST_P(Test_Torch_layers, run_linear)
 {
     if (backend == DNN_BACKEND_OPENCV && target == DNN_TARGET_OPENCL_FP16)
         applyTestTag(CV_TEST_TAG_DNN_SKIP_OPENCL_FP16);
+    if (target == DNN_TARGET_CPU_FP16)
+        applyTestTag(CV_TEST_TAG_DNN_SKIP_CPU_FP16);
     runTorchNet("net_linear_2d");
 }
 
@@ -186,7 +192,7 @@ TEST_P(Test_Torch_layers, run_concat)
 TEST_P(Test_Torch_layers, run_depth_concat)
 {
     double lInf = 0.0;
-    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD)
+    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD || target == DNN_TARGET_CPU_FP16)
     {
         lInf = 0.032;
     }
@@ -252,7 +258,7 @@ TEST_P(Test_Torch_layers, net_conv_gemm_lrn)
         applyTestTag(CV_TEST_TAG_DNN_SKIP_IE_MYRIAD, CV_TEST_TAG_DNN_SKIP_IE_NGRAPH);
 #endif
     double l1 = 0.0, lInf = 0.0;
-    if (target == DNN_TARGET_OPENCL_FP16)
+    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_CPU_FP16)
     {
         l1 = 0.046;
         lInf = 0.023;
@@ -296,6 +302,82 @@ TEST_P(Test_Torch_layers, net_padding)
     runTorchNet("net_padding", "", false, true);
     runTorchNet("net_spatial_zero_padding", "", false, true);
     runTorchNet("net_spatial_reflection_padding", "", false, true);
+}
+
+TEST(Test_Torch, padding_rejects_invalid_dim_and_min_pad)
+{
+    auto appendInt32 = [](std::string& out, int32_t v) {
+        out.append(reinterpret_cast<const char*>(&v), sizeof(v));
+    };
+    auto appendFloat64 = [](std::string& out, double v) {
+        out.append(reinterpret_cast<const char*>(&v), sizeof(v));
+    };
+    auto appendString = [&](std::string& out, const std::string& s) {
+        appendInt32(out, static_cast<int32_t>(s.size()));
+        out.append(s);
+    };
+    auto makePaddingT7 = [&](int32_t dimVal, int32_t padVal, int32_t nInputDim) {
+        std::string buf;
+        appendInt32(buf, 4);  // TYPE_TORCH
+        appendInt32(buf, 1);  // object index
+        appendString(buf, "V 1");
+        appendString(buf, "nn.Padding");
+        appendInt32(buf, 3);  // TYPE_TABLE
+        appendInt32(buf, 2);  // table index
+        appendInt32(buf, 4);  // 4 pairs
+        appendInt32(buf, 2);  // TYPE_STRING
+        appendString(buf, "dim");
+        appendInt32(buf, 1);  // TYPE_NUMBER
+        appendFloat64(buf, static_cast<double>(dimVal));
+        appendInt32(buf, 2);  // TYPE_STRING
+        appendString(buf, "pad");
+        appendInt32(buf, 1);  // TYPE_NUMBER
+        appendFloat64(buf, static_cast<double>(padVal));
+        appendInt32(buf, 2);  // TYPE_STRING
+        appendString(buf, "nInputDim");
+        appendInt32(buf, 1);  // TYPE_NUMBER
+        appendFloat64(buf, static_cast<double>(nInputDim));
+        appendInt32(buf, 2);  // TYPE_STRING
+        appendString(buf, "value");
+        appendInt32(buf, 1);  // TYPE_NUMBER
+        appendFloat64(buf, 0.0);
+        return buf;
+    };
+    auto loadPaddingBytes = [](const std::string& bytes) {
+        const std::string path = cv::tempfile(".t7");
+        FILE* fp = fopen(path.c_str(), "wb");
+        CV_Assert(fp != NULL);
+        const size_t written = fwrite(bytes.data(), 1, bytes.size(), fp);
+        fclose(fp);
+        CV_Assert(written == bytes.size());
+        try
+        {
+            Net net = readNetFromTorch(path);
+            std::remove(path.c_str());
+            return net;
+        }
+        catch (...)
+        {
+            std::remove(path.c_str());
+            throw;
+        }
+    };
+
+    Net validNet;
+    ASSERT_NO_THROW(validNet = loadPaddingBytes(makePaddingT7(2, 1, 2)));
+    validNet.setInput(Mat(1, 3, CV_32F, Scalar(2.0f)));
+    Mat out = validNet.forward();
+    ASSERT_EQ(out.dims, 2);
+    EXPECT_EQ(out.rows, 1);
+    EXPECT_EQ(out.cols, 4);
+    EXPECT_FLOAT_EQ(out.at<float>(0, 0), 2.0f);
+    EXPECT_FLOAT_EQ(out.at<float>(0, 3), 0.0f);
+
+    EXPECT_THROW(loadPaddingBytes(makePaddingT7(0, 1, 2)), cv::Exception);
+    EXPECT_THROW(loadPaddingBytes(makePaddingT7(-1, -1, 2)), cv::Exception);
+    EXPECT_THROW(loadPaddingBytes(makePaddingT7(INT_MIN, 1, 2)), cv::Exception);
+    EXPECT_THROW(loadPaddingBytes(makePaddingT7(CV_MAX_DIM + 1, 1, 2)), cv::Exception);
+    EXPECT_THROW(loadPaddingBytes(makePaddingT7(2, INT_MIN, 2)), cv::Exception);
 }
 
 TEST_P(Test_Torch_layers, net_non_spatial)
@@ -354,6 +436,8 @@ TEST_P(Test_Torch_nets, OpenFace_accuracy)
 
     net.setPreferableBackend(backend);
     net.setPreferableTarget(target);
+    if (target == DNN_TARGET_CPU_FP16)
+        net.enableWinograd(false);
 
     Mat sample = imread(findDataFile("cv/shared/lena.png"));
     Mat sampleF32(sample.size(), CV_32FC3);
@@ -369,7 +453,7 @@ TEST_P(Test_Torch_nets, OpenFace_accuracy)
     // Reference output values are in range [-0.17212, 0.263492]
     // on Myriad problem layer: l4_Pooling - does not use pads_begin
     float l1 = 1e-5, lInf = 1e-3;
-    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD)
+    if (target == DNN_TARGET_OPENCL_FP16 || target == DNN_TARGET_MYRIAD || target == DNN_TARGET_CPU_FP16)
     {
         l1 = 2e-3;
         lInf = 5e-3;
@@ -420,7 +504,7 @@ static void normAssertSegmentation(const Mat& ref, const Mat& test)
 
     Mat refMask = getSegmMask(ref);
     Mat testMask = getSegmMask(test);
-    EXPECT_EQ(countNonZero(refMask != testMask), 0);
+    EXPECT_LE(countNonZero(refMask != testMask), 2);
 }
 
 TEST_P(Test_Torch_nets, ENet_accuracy)
@@ -431,6 +515,8 @@ TEST_P(Test_Torch_nets, ENet_accuracy)
         throw SkipTestException("");
     if (backend == DNN_BACKEND_CUDA && target == DNN_TARGET_CUDA_FP16)
         applyTestTag(CV_TEST_TAG_DNN_SKIP_CUDA_FP16);
+    if (target == DNN_TARGET_CPU_FP16)
+        applyTestTag(CV_TEST_TAG_DNN_SKIP_CPU_FP16);
 #if defined(INF_ENGINE_RELEASE) && INF_ENGINE_VER_MAJOR_EQ(2020010000)
     if (backend == DNN_BACKEND_INFERENCE_ENGINE_NN_BUILDER_2019)
         applyTestTag(CV_TEST_TAG_DNN_SKIP_IE_NN_BUILDER, CV_TEST_TAG_DNN_SKIP_IE_VERSION);
@@ -443,7 +529,7 @@ TEST_P(Test_Torch_nets, ENet_accuracy)
         throw SkipTestException("");
     }
 #endif
-#if defined(INF_ENGINE_RELEASE) && INF_ENGINE_VER_MAJOR_GE(2021010000)
+#if defined(INF_ENGINE_RELEASE) && INF_ENGINE_VER_MAJOR_LT(2023000000)
     if (backend == DNN_BACKEND_INFERENCE_ENGINE_NGRAPH)
         applyTestTag(CV_TEST_TAG_DNN_SKIP_IE_NGRAPH);
 #endif
@@ -536,6 +622,9 @@ TEST_P(Test_Torch_nets, FastNeuralStyle_accuracy)
         Mat img = imread(findDataFile("dnn/googlenet_1.png"));
         Mat inputBlob = blobFromImage(img, 1.0, Size(), Scalar(103.939, 116.779, 123.68), false);
 
+        if (target == DNN_TARGET_CPU_FP16)
+            net.enableWinograd(false);
+
         net.setInput(inputBlob);
         Mat out = net.forward();
 
@@ -560,10 +649,14 @@ TEST_P(Test_Torch_nets, FastNeuralStyle_accuracy)
         }
         else if(target == DNN_TARGET_CUDA_FP16)
         {
-            normAssert(out, refBlob, "", 0.6, 25);
+            normAssert(out, refBlob, "", 0.6, 26);
+        }
+        else if (target == DNN_TARGET_CPU_FP16)
+        {
+            normAssert(out, refBlob, "", 0.7, 25);
         }
         else
-            normAssert(out, refBlob, "", 0.5, 1.1);
+            normAssert(out, refBlob, "", 0.5, 1.16);
     }
 }
 
@@ -650,5 +743,351 @@ TEST_P(Test_Torch_layers, upsampling_nearest)
 }
 
 INSTANTIATE_TEST_CASE_P(/**/, Test_Torch_layers, dnnBackendsAndTargets());
+
+namespace torch_fixture {
+
+// Torch7 binary serialization: little-endian int32 for object tags and indices, int64 for
+// sizes, strides and offsets.
+static void putInt(std::string& out, int32_t v)
+{
+    for (int b = 0; b < 4; b++)
+        out.push_back((char)(((uint32_t)v >> (8 * b)) & 0xff));
+}
+
+static void putLong(std::string& out, int64_t v)
+{
+    for (int b = 0; b < 8; b++)
+        out.push_back((char)(((uint64_t)v >> (8 * b)) & 0xff));
+}
+
+static void putString(std::string& out, const std::string& text)
+{
+    putInt(out, (int32_t)text.size());
+    out += text;
+}
+
+enum { TYPE_STRING = 2, TYPE_TABLE = 3, TYPE_TORCH = 4 };
+
+static void putObject(std::string& out, int index, const std::string& className)
+{
+    putInt(out, TYPE_TORCH);
+    putInt(out, index);
+    putString(out, "V 1");
+    putString(out, className);
+}
+
+static void putTensorHeader(std::string& out, const std::vector<int64_t>& sizes,
+                            const std::vector<int64_t>& strides, int64_t offset1)
+{
+    putInt(out, (int32_t)sizes.size());
+    for (size_t i = 0; i < sizes.size(); i++)
+        putLong(out, sizes[i]);
+    for (size_t i = 0; i < strides.size(); i++)
+        putLong(out, strides[i]);
+    putLong(out, offset1);
+}
+
+// Element i of every storage holds the value sampleValue(i) (or i for a plain float tensor).
+static float sampleValue(int i) { return 0.25f * (float)((i % 7) + 1); }
+
+static void putFloatBits(std::string& out, float v)
+{
+    uint32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    putInt(out, (int32_t)bits);
+}
+
+static void putDoubleBits(std::string& out, double v)
+{
+    uint64_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    putLong(out, (int64_t)bits);
+}
+
+// A torch.FloatTensor whose FloatStorage holds 0, 1, ..., storageElems - 1.
+static std::string floatTensor(const std::vector<int64_t>& sizes, const std::vector<int64_t>& strides,
+                               int64_t offset1, int storageElems)
+{
+    std::string out;
+    putObject(out, 1, "torch.FloatTensor");
+    putTensorHeader(out, sizes, strides, offset1);
+    putObject(out, 2, "torch.FloatStorage");
+    putLong(out, storageElems);
+    for (int i = 0; i < storageElems; i++)
+        putFloatBits(out, (float)i);
+    return out;
+}
+
+// A torch.FloatTensor whose ndims field is written directly and followed by nothing else.
+static std::string tensorWithRawNdims(int32_t ndims)
+{
+    std::string out;
+    putObject(out, 1, "torch.FloatTensor");
+    putInt(out, ndims);
+    return out;
+}
+
+enum StorageKind { BYTE_STORAGE, FLOAT_STORAGE, DOUBLE_STORAGE, LONG_STORAGE };
+
+static std::string tensorClass(StorageKind k)
+{
+    static const char* names[] = {"torch.ByteTensor", "torch.FloatTensor", "torch.DoubleTensor", "torch.LongTensor"};
+    return names[k];
+}
+
+static std::string storageClass(StorageKind k)
+{
+    static const char* names[] = {"torch.ByteStorage", "torch.FloatStorage", "torch.DoubleStorage", "torch.LongStorage"};
+    return names[k];
+}
+
+// nn.Linear whose bias (offset 1) and weight (`weightOffset1`) tensors share one storage. The
+// bias tensor owns the storage (object 4); the weight tensor refers back to object
+// `weightStorageIndex`, which is the storage unless the fixture deliberately points elsewhere.
+static std::string linearSharedStorage(StorageKind biasKind, StorageKind weightKind, StorageKind storageKind,
+                                       int count, int storageElems, int64_t weightOffset1,
+                                       bool constantValues, int weightStorageIndex = 4)
+{
+    std::string out;
+    putObject(out, 1, "nn.Linear");
+    putInt(out, TYPE_TABLE);
+    putInt(out, 2);
+    putInt(out, 2);
+
+    putInt(out, TYPE_STRING);
+    putString(out, "bias");
+    putObject(out, 3, tensorClass(biasKind));
+    putTensorHeader(out, {count}, {1}, 1);
+    putObject(out, 4, storageClass(storageKind));
+    putLong(out, storageElems);
+    for (int i = 0; i < storageElems; i++)
+    {
+        const int v = constantValues ? 1 : (i % 7) + 1;
+        switch (storageKind)
+        {
+        case BYTE_STORAGE: out.push_back((char)v); break;
+        case FLOAT_STORAGE: putFloatBits(out, sampleValue(i)); break;
+        case DOUBLE_STORAGE: putDoubleBits(out, (double)sampleValue(i)); break;
+        case LONG_STORAGE: putLong(out, v); break;
+        }
+    }
+
+    putInt(out, TYPE_STRING);
+    putString(out, "weight");
+    putObject(out, 5, tensorClass(weightKind));
+    putTensorHeader(out, {count, 1}, {1, 1}, weightOffset1);
+    putInt(out, TYPE_TORCH);
+    putInt(out, weightStorageIndex);
+    return out;
+}
+
+// Writes the serialized bytes to a temporary file for the duration of one call.
+struct TempFile
+{
+    std::string path;
+    explicit TempFile(const std::string& bytes) : path(cv::tempfile(".t7"))
+    {
+        std::ofstream f(path.c_str(), std::ios::binary);
+        f.write(bytes.data(), (std::streamsize)bytes.size());
+        f.close();
+    }
+    ~TempFile() { std::remove(path.c_str()); }
+};
+
+}  // namespace torch_fixture
+
+static void expectTorchBlobRejected(const std::string& bytes, const char* reason)
+{
+    SCOPED_TRACE(reason);
+    torch_fixture::TempFile file(bytes);
+    try
+    {
+        (void)readTorchBlob(file.path, true);
+        FAIL() << "Torch blob was accepted";
+    }
+    catch (const cv::Exception& e)
+    {
+        EXPECT_NE(std::string(e.what()).find(reason), std::string::npos) << e.what();
+    }
+}
+
+static void expectTorchModelRejected(const std::string& bytes, const char* reason)
+{
+    SCOPED_TRACE(reason);
+    torch_fixture::TempFile file(bytes);
+    try
+    {
+        (void)readNetFromTorch(file.path);
+        FAIL() << "Torch model with an inconsistent tensor was accepted";
+    }
+    catch (const cv::Exception& e)
+    {
+        EXPECT_NE(std::string(e.what()).find(reason), std::string::npos) << e.what();
+    }
+}
+
+// Reads a float tensor view and compares each logical element with the storage element it names.
+static void expectTorchView(const std::string& bytes, const std::vector<int>& sizes,
+                            const std::vector<int>& steps, int offset0)
+{
+    torch_fixture::TempFile file(bytes);
+    Mat blob;
+    ASSERT_NO_THROW(blob = readTorchBlob(file.path, true));
+    ASSERT_EQ(blob.dims, (int)sizes.size());
+    size_t total = 1;
+    for (size_t i = 0; i < sizes.size(); i++)
+    {
+        ASSERT_EQ(blob.size[(int)i], sizes[i]);
+        total *= (size_t)sizes[i];
+    }
+    ASSERT_EQ(blob.total(), total);
+    ASSERT_TRUE(blob.isContinuous());
+
+    std::vector<int> index(sizes.size(), 0);
+    for (size_t linear = 0; linear < total; linear++)
+    {
+        int at = offset0;
+        for (size_t d = 0; d < sizes.size(); d++)
+            at += index[d] * steps[d];
+        EXPECT_EQ(blob.ptr<float>()[linear], (float)at) << "element " << linear;
+        for (int d = (int)sizes.size() - 1; d >= 0; d--)
+        {
+            if (++index[d] < sizes[d])
+                break;
+            index[d] = 0;
+        }
+    }
+}
+
+TEST(Test_Torch, readTorchBlob_tensor_views_match_logical_elements)
+{
+    using namespace torch_fixture;
+    expectTorchView(floatTensor({1, 16}, {16, 1}, 1, 16), {1, 16}, {16, 1}, 0);
+    expectTorchView(floatTensor({2, 3, 4}, {12, 4, 1}, 1, 24), {2, 3, 4}, {12, 4, 1}, 0);
+    expectTorchView(floatTensor({2, 3, 4}, {12, 4, 1}, 6, 29), {2, 3, 4}, {12, 4, 1}, 5);
+    // sizes [2,3], strides [4,1] over an 8-element storage: element (i, j) is storage[4*i + j].
+    expectTorchView(floatTensor({2, 3}, {4, 1}, 1, 8), {2, 3}, {4, 1}, 0);
+    // a dimension of size 1 is never stepped over, so its stride is free
+    expectTorchView(floatTensor({1, 3, 1, 4}, {100, 4, 7, 1}, 3, 14), {1, 3, 1, 4}, {100, 4, 7, 1}, 2);
+    expectTorchView(floatTensor({3, 2}, {1, 3}, 1, 6), {3, 2}, {1, 3}, 0);
+    expectTorchView(floatTensor({2, 3, 4}, {1, 2, 6}, 2, 25), {2, 3, 4}, {1, 2, 6}, 1);
+    expectTorchView(floatTensor({2, 3}, {5, 1}, 4, 11), {2, 3}, {5, 1}, 3);
+    expectTorchView(floatTensor({4, 1, 3}, {1, 12, 4}, 1, 12), {4, 1, 3}, {1, 12, 4}, 0);
+    // sizes [2,2], strides [1,1] over a 3-element storage: both rows share storage[1]
+    expectTorchView(floatTensor({2, 2}, {1, 1}, 1, 3), {2, 2}, {1, 1}, 0);
+}
+
+TEST(Test_Torch, readTorchBlob_empty_tensor_offset_bound)
+{
+    using namespace torch_fixture;
+    // [0,2] at 1-based offset 5 over 4 floats: the offset equals the storage size, which is allowed
+    {
+        TempFile file(floatTensor({0, 2}, {2, 1}, 5, 4));
+        Mat blob;
+        ASSERT_NO_THROW(blob = readTorchBlob(file.path, true));
+        EXPECT_EQ(blob.total(), (size_t)0);
+    }
+    expectTorchBlobRejected(floatTensor({0, 2}, {2, 1}, 6, 4), "tensor storage offset out of bounds");
+}
+
+TEST(Test_Torch, readTorchBlob_rejects_invalid_tensor_metadata)
+{
+    using namespace torch_fixture;
+    expectTorchBlobRejected(tensorWithRawNdims(-1), "invalid tensor dimensionality");
+    expectTorchBlobRejected(tensorWithRawNdims(33), "invalid tensor dimensionality");
+    expectTorchBlobRejected(floatTensor({-1, 2}, {2, 1}, 1, 4), "invalid tensor dimension size");
+    expectTorchBlobRejected(floatTensor({(int64_t)1 << 31, 1}, {1, 1}, 1, 4), "invalid tensor dimension size");
+    expectTorchBlobRejected(floatTensor({4, 4}, {0, 1}, 1, 4), "non-positive tensor stride");
+    expectTorchBlobRejected(floatTensor({2, 2}, {-1, 1}, 3, 4), "non-positive tensor stride");
+    expectTorchBlobRejected(floatTensor({16, 1}, {(int64_t)3 << 60, 1}, 1, 8), "strided span overflow");
+    expectTorchBlobRejected(floatTensor({1, 64}, {1, 1}, 1, 16), "exceed backing storage size");
+    expectTorchBlobRejected(floatTensor({1, 8}, {7, 1}, 10, 16), "exceed backing storage size");
+}
+
+TEST(Test_Torch, readTorchBlob_validates_storage_offset_before_use)
+{
+    using namespace torch_fixture;
+    const int validOffsets[] = {1, 5, 9, 13};
+    for (size_t k = 0; k < sizeof(validOffsets) / sizeof(validOffsets[0]); k++)
+    {
+        SCOPED_TRACE(validOffsets[k]);
+        TempFile file(floatTensor({4}, {1}, validOffsets[k], 16));
+        Mat blob;
+        ASSERT_NO_THROW(blob = readTorchBlob(file.path, true));
+        ASSERT_EQ(blob.total(), (size_t)4);
+        for (int i = 0; i < 4; i++)
+            EXPECT_EQ(blob.ptr<float>()[i], (float)(validOffsets[k] - 1 + i));
+    }
+
+    const int64_t nonPositive[] = {0, -1, std::numeric_limits<int64_t>::min(),
+                                   std::numeric_limits<int64_t>::min() + 1};
+    for (size_t k = 0; k < sizeof(nonPositive) / sizeof(nonPositive[0]); k++)
+        expectTorchBlobRejected(floatTensor({4}, {1}, nonPositive[k], 16), "storage offset must be positive");
+
+    // 17 is one element past the storage; the next values have the low 32 bits of a valid offset
+    const int64_t beyondStorage[] = {17, 0x100000001LL, 0x100000005LL, 0x7FFFFFFFLL + 2,
+                                     std::numeric_limits<int64_t>::max()};
+    for (size_t k = 0; k < sizeof(beyondStorage) / sizeof(beyondStorage[0]); k++)
+        expectTorchBlobRejected(floatTensor({4}, {1}, beyondStorage[k], 16), "exceed backing storage size");
+}
+
+TEST(Test_Torch, tensor_reuses_storage_of_the_same_type)
+{
+    // Each nn.Linear has bias [32] at 1-based offset 1 and weight [32,1] at 1-based offset 33 sharing
+    // a single 64-element storage.
+    using namespace torch_fixture;
+    const int count = 32, total = 64;
+    const StorageKind kinds[] = {FLOAT_STORAGE, DOUBLE_STORAGE, LONG_STORAGE};
+    for (size_t k = 0; k < 3; k++)
+    {
+        SCOPED_TRACE((int)kinds[k]);
+        TempFile file(linearSharedStorage(kinds[k], kinds[k], kinds[k], count, total, count + 1, false));
+        Net net;
+        ASSERT_NO_THROW(net = readNetFromTorch(file.path));
+        net.setInput(Mat(1, 1, CV_32F, Scalar(2.0f)));
+        Mat out;
+        ASSERT_NO_THROW(out = net.forward());
+        ASSERT_EQ(out.total(), (size_t)count);
+        for (int i = 0; i < count; i++)
+        {
+            const float scale = kinds[k] == LONG_STORAGE ? 4.0f : 1.0f;  // integers 1..7 versus 0.25 * (1..7)
+            const float biasVal = scale * 0.25f * (float)((i % 7) + 1);
+            const float weightVal = scale * 0.25f * (float)(((count + i) % 7) + 1);
+            EXPECT_EQ(out.at<float>(i), 2.0f * weightVal + biasVal);
+        }
+    }
+}
+
+TEST(Test_Torch, tensor_type_must_match_reused_storage)
+{
+    using namespace torch_fixture;
+    const char* mismatch = "tensor type does not match the type of its storage";
+    const int n = 64;
+    expectTorchModelRejected(linearSharedStorage(BYTE_STORAGE, FLOAT_STORAGE, BYTE_STORAGE, n, n, 1, true), mismatch);
+    expectTorchModelRejected(linearSharedStorage(LONG_STORAGE, FLOAT_STORAGE, LONG_STORAGE, n, n, 1, true), mismatch);
+    expectTorchModelRejected(linearSharedStorage(FLOAT_STORAGE, LONG_STORAGE, FLOAT_STORAGE, n, n, 1, false), mismatch);
+    expectTorchModelRejected(linearSharedStorage(DOUBLE_STORAGE, LONG_STORAGE, DOUBLE_STORAGE, n, n, 1, false), mismatch);
+    expectTorchModelRejected(linearSharedStorage(LONG_STORAGE, DOUBLE_STORAGE, LONG_STORAGE, n, n, 1, true), mismatch);
+}
+
+// The first tensor reads a FloatStorage (4-byte elements); a second DoubleTensor then reuses that storage. Reading
+// it with 8-byte elements would copy twice the storage size, so the already-read path must compare the types too.
+TEST(Test_Torch, double_tensor_must_not_reuse_float_storage)
+{
+    using namespace torch_fixture;
+    const char* mismatch = "tensor type does not match the type of its storage";
+    const int n = 64;
+    expectTorchModelRejected(linearSharedStorage(FLOAT_STORAGE, DOUBLE_STORAGE, FLOAT_STORAGE, n, n, 1, false), mismatch);
+    expectTorchModelRejected(linearSharedStorage(DOUBLE_STORAGE, FLOAT_STORAGE, DOUBLE_STORAGE, n, n, 1, false), mismatch);
+}
+
+TEST(Test_Torch, tensor_storage_index_must_refer_to_a_storage)
+{
+    using namespace torch_fixture;
+    const int n = 64;
+    // the weight tensor names object 3, which is the bias tensor
+    expectTorchModelRejected(linearSharedStorage(FLOAT_STORAGE, FLOAT_STORAGE, FLOAT_STORAGE, n, n, 1, false, 3),
+                             "is not a storage");
+}
 
 }

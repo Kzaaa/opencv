@@ -47,6 +47,15 @@
 using namespace std;
 using namespace cv;
 
+static const int DECOLOR_MAX_ORDER = 2;
+
+static inline void decolorPowers(double x, double* pw)
+{
+    pw[0] = 1.0;
+    for(int e = 1; e <= DECOLOR_MAX_ORDER; e++)
+        pw[e] = pw[e - 1] * x;
+}
+
 class Decolor
 {
     private:
@@ -91,7 +100,7 @@ double Decolor::energyCalcu(const vector <double> &Cg, const vector < vector <do
     }
 
     for(size_t i=0;i<polyGrad[0].size();i++)
-        energy[i] = -1.0*log(exp(-1.0*pow(temp[i],2)/sigma) + exp(-1.0*pow(temp1[i],2)/sigma));
+        energy[i] = -1.0*log(exp(-1.0*std::pow(temp[i],2)/sigma) + exp(-1.0*std::pow(temp1[i],2)/sigma));
 
     double sum = 0.0;
     for(size_t i=0;i<polyGrad[0].size();i++)
@@ -113,14 +122,16 @@ Decolor::Decolor()
     sigma = 0.02f;
 }
 
-vector<double> Decolor::product(const vector <Vec3i> &comb, const double initRGB[3])
+vector<double> Decolor::product(const vector<Vec3i> &comb, const double initRGB[3])
 {
     vector <double> res(comb.size());
     for (size_t i=0;i<comb.size();i++)
     {
         double dp = 0.0;
         for(int j=0;j<3;j++)
+        {
             dp = dp + (comb[i][j] * initRGB[j]);
+        }
         res[i] = dp;
     }
     return res;
@@ -149,22 +160,21 @@ void Decolor::gradvector(const Mat &img, vector <double> &grad) const
     singleChannelGradx(img,dest);
     singleChannelGrady(img,dest1);
 
-    Mat d_trans=dest.t();
-    Mat d1_trans=dest1.t();
+    // the function uses transposed dest and dest1 here and bellow
+    const int height = dest.size().width;
+    const int width = dest.size().height;
 
-    const int height = d_trans.size().height;
-    const int width = d_trans.size().width;
+    Mat destT, dest1T;
+    transpose(dest, destT);
+    transpose(dest1, dest1T);
 
     grad.resize(width * height * 2);
 
-    for(int i=0;i<height;i++)
-        for(int j=0;j<width;j++)
-            grad[i*width + j] = d_trans.at<float>(i, j);
-
     const int offset = width * height;
-    for(int i=0;i<height;i++)
-        for(int j=0;j<width;j++)
-            grad[offset + i * width + j] = d1_trans.at<float>(i, j);
+    Mat gradX(height, width, CV_64FC1, grad.data());
+    Mat gradY(height, width, CV_64FC1, grad.data() + offset);
+    destT.convertTo(gradX, CV_64F);
+    dest1T.convertTo(gradY, CV_64F);
 }
 
 void Decolor::colorGrad(const Mat &img, vector <double> &Cg) const
@@ -187,7 +197,7 @@ void Decolor::colorGrad(const Mat &img, vector <double> &Cg) const
     Cg.resize(ImL.size());
     for(size_t i=0;i<ImL.size();i++)
     {
-        const double res = sqrt(pow(ImL[i],2) + pow(Ima[i],2) + pow(Imb[i],2))/100;
+        const double res = sqrt(std::pow(ImL[i],2) + std::pow(Ima[i],2) + std::pow(Imb[i],2))/100;
         Cg[i] = res;
     }
 }
@@ -275,24 +285,47 @@ void Decolor::grad_system(const Mat &im, vector < vector < double > > &polyGrad,
     vector <Mat> rgb_channel;
     split(img,rgb_channel);
 
+    CV_Assert(order >= 0 && order <= DECOLOR_MAX_ORDER);
+
+    vector <Mat> powers[3];
+    for(int c = 0; c < 3; c++)
+    {
+        Mat x;
+        rgb_channel[c].convertTo(x, CV_64F);
+        powers[c].resize(order + 1);
+        powers[c][0] = Mat::ones(h, w, CV_64FC1);
+        if(order >= 1)
+            powers[c][1] = x;
+        for(int e = 2; e <= order; e++)
+            powers[c][e] = powers[c][e - 1].mul(x);
+    }
+
     int idx = 0, idx1 = 0;
     for(int r=0 ;r <=order; r++)
+    {
         for(int g=0; g<=order;g++)
+        {
             for(int b =0; b <=order;b++)
             {
                 if((r+g+b)<=order && (r+g+b) > 0)
                 {
                     add_vector(comb,idx,r,g,b);
                     for(int i = 0;i<h;i++)
+                    {
+                        const double* rRow = powers[2][r].ptr<double>(i);
+                        const double* gRow = powers[1][g].ptr<double>(i);
+                        const double* bRow = powers[0][b].ptr<double>(i);
+                        float* curRow = curIm.ptr<float>(i);
                         for(int j=0;j<w;j++)
-                            curIm.at<float>(i,j)=static_cast<float>(
-                                pow(rgb_channel[2].at<float>(i,j),r)*pow(rgb_channel[1].at<float>(i,j),g)*
-                                pow(rgb_channel[0].at<float>(i,j),b));
+                            curRow[j]=static_cast<float>(rRow[j]*gRow[j]*bRow[j]);
+                    }
                     vector <double> curGrad;
                     gradvector(curIm,curGrad);
                     add_to_vector_poly(polyGrad,curGrad,idx1);
                 }
             }
+        }
+    }
 }
 
 void Decolor::wei_update_matrix(const vector < vector <double> > &poly, const vector <double> &Cg, Mat &X)
@@ -305,7 +338,6 @@ void Decolor::wei_update_matrix(const vector < vector <double> > &poly, const ve
         for (int j = 0; j < size0;j++)
             P.at<float>(i,j) = static_cast<float>(poly[i][j]);
 
-    const Mat P_trans = P.t();
     Mat B = Mat(size, size0, CV_32FC1);
     for(int i =0;i < size;i++)
     {
@@ -313,7 +345,8 @@ void Decolor::wei_update_matrix(const vector < vector <double> > &poly, const ve
             B.at<float>(i,j) = static_cast<float>(poly[i][j] * Cg[j]);
     }
 
-    Mat A = P*P_trans;
+    Mat A;
+    mulTransposed(P, A, false);
     solve(A, B, X, DECOMP_NORMAL);
 
 }
@@ -346,24 +379,55 @@ void Decolor::grayImContruct(vector <double> &wei, const Mat &img, Mat &Gray) co
     const int h = img.size().height;
     const int w = img.size().width;
 
+    CV_Assert(order >= 0 && order <= DECOLOR_MAX_ORDER);
+
     vector <Mat> rgb_channel;
     split(img,rgb_channel);
 
-    int kk =0;
+    struct PolyTerm { int r, g, b; float w; };
+    vector <PolyTerm> terms;
 
+    int kk =0;
     for(int r =0;r<=order;r++)
+    {
         for(int g=0;g<=order;g++)
+        {
             for(int b=0;b<=order;b++)
+            {
                 if((r + g + b) <=order && (r+g+b) > 0)
                 {
-                    for(int i = 0;i<h;i++)
-                        for(int j=0;j<w;j++)
-                            Gray.at<float>(i,j)=static_cast<float>(Gray.at<float>(i,j) +
-                                static_cast<float>(wei[kk])*pow(rgb_channel[2].at<float>(i,j),r)*pow(rgb_channel[1].at<float>(i,j),g)*
-                                pow(rgb_channel[0].at<float>(i,j),b));
-
+                    terms.push_back(PolyTerm{r, g, b, static_cast<float>(wei[kk])});
                     kk=kk+1;
                 }
+            }
+        }
+    }
+
+    const PolyTerm* termPtr = terms.data();
+    const size_t nterms = terms.size();
+
+    parallel_for_(Range(0, h), [&](const Range& range)
+    {
+        for(int i = range.start; i < range.end; i++)
+        {
+            const float* rRow = rgb_channel[2].ptr<float>(i);
+            const float* gRow = rgb_channel[1].ptr<float>(i);
+            const float* bRow = rgb_channel[0].ptr<float>(i);
+            float* grayRow = Gray.ptr<float>(i);
+            for(int j=0;j<w;j++)
+            {
+                double pr[DECOLOR_MAX_ORDER + 1], pg[DECOLOR_MAX_ORDER + 1], pb[DECOLOR_MAX_ORDER + 1];
+                decolorPowers(rRow[j], pr);
+                decolorPowers(gRow[j], pg);
+                decolorPowers(bRow[j], pb);
+
+                float val = grayRow[j];
+                for(size_t t = 0; t < nterms; t++)
+                    val = static_cast<float>(val + termPtr[t].w * pr[termPtr[t].r] * pg[termPtr[t].g] * pb[termPtr[t].b]);
+                grayRow[j] = val;
+            }
+        }
+    }, (w * (double)h) / (double)(1 << 16));
 
     double minval, maxval;
     minMaxLoc(Gray, &minval, &maxval);
