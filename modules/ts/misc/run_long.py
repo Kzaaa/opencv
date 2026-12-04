@@ -1,5 +1,7 @@
 #!/usr/bin/env python
-from __future__ import print_function
+""" Utility package for run.py
+"""
+
 import xml.etree.ElementTree as ET
 from glob import glob
 from pprint import PrettyPrinter as PP

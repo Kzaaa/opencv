@@ -39,6 +39,7 @@
 //
 //M*/
 #include "precomp.hpp"
+using namespace cv;
 
 namespace cv
 {
@@ -358,7 +359,7 @@ LineAA( Mat& img, Point2l pt1, Point2l pt2, const void* color )
         pt1.y ^= pt2.y & j;
 
         x_step = XY_ONE;
-        y_step = (dy << XY_SHIFT) / (ax | 1);
+        y_step = (int64)((uint64_t)dy << XY_SHIFT) / (ax | 1);
         pt2.x += XY_ONE;
         ecount = (int)((pt2.x >> XY_SHIFT) - (pt1.x >> XY_SHIFT));
         j = -(pt1.x & (XY_ONE - 1));
@@ -380,7 +381,7 @@ LineAA( Mat& img, Point2l pt1, Point2l pt2, const void* color )
         pt2.y ^= pt1.y & i;
         pt1.y ^= pt2.y & i;
 
-        x_step = (dx << XY_SHIFT) / (ay | 1);
+        x_step = (int64)((uint64_t)dx << XY_SHIFT) / (ay | 1);
         y_step = XY_ONE;
         pt2.y += XY_ONE;
         ecount = (int)((pt2.y >> XY_SHIFT) - (pt1.y >> XY_SHIFT));
@@ -939,6 +940,7 @@ void ellipse2Poly( Point center, Size axes, int angle,
     }
 
     // If there are no points, it's a zero-size polygon
+    CV_Assert( !pts.empty() );
     if (pts.size() == 1) {
         pts.assign(2, center);
     }
@@ -1001,6 +1003,7 @@ void ellipse2Poly( Point2d center, Size2d axes, int angle,
     }
 
     // If there are no points, it's a zero-size polygon
+    CV_Assert( !pts.empty() );
     if( pts.size() == 1) {
         pts.assign(2,center);
     }
@@ -1021,12 +1024,11 @@ EllipseEx( Mat& img, Point2l center, Size2l axes,
 
     std::vector<Point2l> v;
     Point2l prevPt(0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF);
-    v.resize(0);
     for (unsigned int i = 0; i < _v.size(); ++i)
     {
         Point2l pt;
-        pt.x = (int64)cvRound(_v[i].x / XY_ONE) << XY_SHIFT;
-        pt.y = (int64)cvRound(_v[i].y / XY_ONE) << XY_SHIFT;
+        pt.x = (int64)cvRound(_v[i].x / static_cast<double>(XY_ONE)) << XY_SHIFT;
+        pt.y = (int64)cvRound(_v[i].y / static_cast<double>(XY_ONE)) << XY_SHIFT;
         pt.x += cvRound(_v[i].x - pt.x);
         pt.y += cvRound(_v[i].y - pt.y);
         if (pt != prevPt) {
@@ -1036,7 +1038,7 @@ EllipseEx( Mat& img, Point2l center, Size2l axes,
     }
 
     // If there are no points, it's a zero-size polygon
-    if (v.size() == 1) {
+    if (v.size() <= 1) {
         v.assign(2, center);
     }
 
@@ -1111,7 +1113,7 @@ FillConvexPoly( Mat& img, const Point2l* v, int npts, const void* color, int lin
     Point2l p0;
     int delta1, delta2;
 
-    if( line_type < CV_AA )
+    if( line_type < cv::LINE_AA )
         delta1 = delta2 = XY_ONE >> 1;
     else
         delta1 = XY_ONE - 1, delta2 = 0;
@@ -1181,7 +1183,7 @@ FillConvexPoly( Mat& img, const Point2l* v, int npts, const void* color, int lin
 
     do
     {
-        if( line_type < CV_AA || y < (int)ymax || y == (int)ymin )
+        if( line_type < cv::LINE_AA || y < (int)ymax || y == (int)ymin )
         {
             for( i = 0; i < 2; i++ )
             {
@@ -1277,37 +1279,56 @@ CollectPolyEdges( Mat& img, const Point2l* v, int count, std::vector<PolyEdge>& 
         pt1.x = (pt1.x + offset.x) << (XY_SHIFT - shift);
         pt1.y = (pt1.y + delta) >> shift;
 
-        if( line_type < CV_AA )
+        Point2l pt0c(pt0), pt1c(pt1);
+
+        if (line_type < cv::LINE_AA)
         {
             t0.y = pt0.y; t1.y = pt1.y;
             t0.x = (pt0.x + (XY_ONE >> 1)) >> XY_SHIFT;
             t1.x = (pt1.x + (XY_ONE >> 1)) >> XY_SHIFT;
-            Line( img, t0, t1, color, line_type );
+            Line(img, t0, t1, color, line_type);
+
+            // use clipped endpoints to create a more accurate PolyEdge
+            if ((unsigned)t0.x >= (unsigned)(img.cols) ||
+                (unsigned)t1.x >= (unsigned)(img.cols) ||
+                (unsigned)t0.y >= (unsigned)(img.rows) ||
+                (unsigned)t1.y >= (unsigned)(img.rows))
+            {
+                clipLine(img.size(), t0, t1);
+
+                if (t0.y != t1.y)
+                {
+                    pt0c.y = t0.y; pt1c.y = t1.y;
+                }
+            }
+
+            pt0c.x = (int64)(t0.x) << XY_SHIFT;
+            pt1c.x = (int64)(t1.x) << XY_SHIFT;
         }
         else
         {
             t0.x = pt0.x; t1.x = pt1.x;
             t0.y = pt0.y << XY_SHIFT;
             t1.y = pt1.y << XY_SHIFT;
-            LineAA( img, t0, t1, color );
+            LineAA(img, t0, t1, color);
         }
 
-        if( pt0.y == pt1.y )
+        if (pt0.y == pt1.y)
             continue;
 
-        if( pt0.y < pt1.y )
+        edge.dx = (pt1c.x - pt0c.x) / (pt1c.y - pt0c.y);
+        if (pt0.y < pt1.y)
         {
             edge.y0 = (int)(pt0.y);
             edge.y1 = (int)(pt1.y);
-            edge.x = pt0.x;
+            edge.x = pt0c.x + (pt0.y - pt0c.y) * edge.dx; // correct starting point for clipped lines
         }
         else
         {
             edge.y0 = (int)(pt1.y);
             edge.y1 = (int)(pt0.y);
-            edge.x = pt1.x;
+            edge.x = pt1c.x + (pt1.y - pt1c.y) * edge.dx; // correct starting point for clipped lines
         }
-        edge.dx = (pt1.x - pt0.x) / (pt1.y - pt0.y);
         edges.push_back(edge);
     }
 }
@@ -1333,6 +1354,7 @@ FillEdgeCollection( Mat& img, std::vector<PolyEdge>& edges, const void* color )
     int y_max = INT_MIN, y_min = INT_MAX;
     int64 x_max = 0xFFFFFFFFFFFFFFFF, x_min = 0x7FFFFFFFFFFFFFFF;
     int pix_size = (int)img.elemSize();
+    int delta = XY_ONE - 1;
 
     if( total < 2 )
         return;
@@ -1411,12 +1433,12 @@ FillEdgeCollection( Mat& img, std::vector<PolyEdge>& edges, const void* color )
 
                     if (keep_prelast->x > prelast->x)
                     {
-                        x1 = (int)((prelast->x + XY_ONE - 1) >> XY_SHIFT);
+                        x1 = (int)((prelast->x + delta) >> XY_SHIFT);
                         x2 = (int)(keep_prelast->x >> XY_SHIFT);
                     }
                     else
                     {
-                        x1 = (int)((keep_prelast->x + XY_ONE - 1) >> XY_SHIFT);
+                        x1 = (int)((keep_prelast->x + delta) >> XY_SHIFT);
                         x2 = (int)(prelast->x >> XY_SHIFT);
                     }
 
@@ -1473,6 +1495,7 @@ FillEdgeCollection( Mat& img, std::vector<PolyEdge>& edges, const void* color )
 
 
 /* draws simple or filled circle */
+CV_DISABLE_UBSAN
 static void
 Circle( Mat& img, Point center, int radius, const void* color, int fill )
 {
@@ -1527,7 +1550,7 @@ Circle( Mat& img, Point center, int radius, const void* color, int fill )
                 ICV_HLINE( tptr1, x21, x22, color, pix_size );
             }
         }
-        else if( x11 < size.width && x12 >= 0 && y21 < size.height && y22 >= 0 )
+        else if( x11 < size.width && x12 >= 0 && y21 < size.height && y22 >= 0)
         {
             if( fill )
             {
@@ -1535,7 +1558,7 @@ Circle( Mat& img, Point center, int radius, const void* color, int fill )
                 x12 = MIN( x12, size.width - 1 );
             }
 
-            if( (unsigned)y11 < (unsigned)size.height )
+            if( y11 >= 0 && y11 < size.height )
             {
                 uchar *tptr = ptr + y11 * step;
 
@@ -1550,7 +1573,7 @@ Circle( Mat& img, Point center, int radius, const void* color, int fill )
                     ICV_HLINE( tptr, x11, x12, color, pix_size );
             }
 
-            if( (unsigned)y12 < (unsigned)size.height )
+            if( y12 >= 0 && y12 < size.height )
             {
                 uchar *tptr = ptr + y12 * step;
 
@@ -1573,7 +1596,7 @@ Circle( Mat& img, Point center, int radius, const void* color, int fill )
                     x22 = MIN( x22, size.width - 1 );
                 }
 
-                if( (unsigned)y21 < (unsigned)size.height )
+                if( y21 >= 0 && y21 < size.height )
                 {
                     uchar *tptr = ptr + y21 * step;
 
@@ -1588,7 +1611,7 @@ Circle( Mat& img, Point center, int radius, const void* color, int fill )
                         ICV_HLINE( tptr, x21, x22, color, pix_size );
                 }
 
-                if( (unsigned)y22 < (unsigned)size.height )
+                if( y22 >= 0 && y22 < size.height )
                 {
                     uchar *tptr = ptr + y22 * step;
 
@@ -1623,7 +1646,19 @@ static void
 ThickLine( Mat& img, Point2l p0, Point2l p1, const void* color,
            int thickness, int line_type, int flags, int shift )
 {
-    static const double INV_XY_ONE = 1./XY_ONE;
+    static const double INV_XY_ONE = 1./static_cast<double>(XY_ONE);
+
+    Rect_<int64> boundingRect(Point2l(0, 0), (Size2l)img.size());
+    if( (thickness > 1) && (shift == 0) && ( !boundingRect.contains(p0) || !boundingRect.contains(p1) ) )
+    {
+        const int margin = thickness;
+        const Point2l offset(margin, margin);
+        p0 += offset;
+        p1 += offset;
+        clipLine(Size2l(boundingRect.width+2*margin, boundingRect.height+2*margin), p0, p1);
+        p0 -= offset;
+        p1 -= offset;
+    }
 
     p0.x <<= XY_SHIFT - shift;
     p0.y <<= XY_SHIFT - shift;
@@ -1632,9 +1667,9 @@ ThickLine( Mat& img, Point2l p0, Point2l p1, const void* color,
 
     if( thickness <= 1 )
     {
-        if( line_type < CV_AA )
+        if( line_type < cv::LINE_AA )
         {
-            if( line_type == 1 || line_type == 4 || shift == 0 )
+            if( line_type == 1 || line_type == 8 || shift == 0 )
             {
                 p0.x = (p0.x + (XY_ONE>>1)) >> XY_SHIFT;
                 p0.y = (p0.y + (XY_ONE>>1)) >> XY_SHIFT;
@@ -1678,7 +1713,7 @@ ThickLine( Mat& img, Point2l p0, Point2l p1, const void* color,
         {
             if( flags & (i+1) )
             {
-                if( line_type < CV_AA )
+                if( line_type < cv::LINE_AA )
                 {
                     Point center;
                     center.x = (int)((p0.x + (XY_ONE>>1)) >> XY_SHIFT);
@@ -1796,7 +1831,7 @@ void line( InputOutputArray _img, Point pt1, Point pt2, const Scalar& color,
 
     Mat img = _img.getMat();
 
-    if( line_type == CV_AA && img.depth() != CV_8U )
+    if( line_type == cv::LINE_AA && img.depth() != CV_8U )
         line_type = 8;
 
     CV_Assert( 0 < thickness && thickness <= MAX_THICKNESS );
@@ -1810,6 +1845,7 @@ void line( InputOutputArray _img, Point pt1, Point pt2, const Scalar& color,
 void arrowedLine(InputOutputArray img, Point pt1, Point pt2, const Scalar& color,
            int thickness, int line_type, int shift, double tipLength)
 {
+    CV_Assert( tipLength > 0.0 && tipLength <= 1.0 );
     CV_INSTRUMENT_REGION();
 
     const double tipSize = norm(pt1-pt2)*tipLength; // Factor to normalize the size of the tip depending on the length of the arrow
@@ -1835,7 +1871,7 @@ void rectangle( InputOutputArray _img, Point pt1, Point pt2,
 
     Mat img = _img.getMat();
 
-    if( lineType == CV_AA && img.depth() != CV_8U )
+    if( lineType == cv::LINE_AA && img.depth() != CV_8U )
         lineType = 8;
 
     CV_Assert( thickness <= MAX_THICKNESS );
@@ -1885,7 +1921,7 @@ void circle( InputOutputArray _img, Point center, int radius,
 
     Mat img = _img.getMat();
 
-    if( line_type == CV_AA && img.depth() != CV_8U )
+    if( line_type == cv::LINE_AA && img.depth() != CV_8U )
         line_type = 8;
 
     CV_Assert( radius >= 0 && thickness <= MAX_THICKNESS &&
@@ -1917,7 +1953,7 @@ void ellipse( InputOutputArray _img, Point center, Size axes,
 
     Mat img = _img.getMat();
 
-    if( line_type == CV_AA && img.depth() != CV_8U )
+    if( line_type == cv::LINE_AA && img.depth() != CV_8U )
         line_type = 8;
 
     CV_Assert( axes.width >= 0 && axes.height >= 0 &&
@@ -1947,7 +1983,7 @@ void ellipse(InputOutputArray _img, const RotatedRect& box, const Scalar& color,
 
     Mat img = _img.getMat();
 
-    if( lineType == CV_AA && img.depth() != CV_8U )
+    if( lineType == cv::LINE_AA && img.depth() != CV_8U )
         lineType = 8;
 
     CV_Assert( box.size.width >= 0 && box.size.height >= 0 &&
@@ -1959,8 +1995,8 @@ void ellipse(InputOutputArray _img, const RotatedRect& box, const Scalar& color,
     int _angle = cvRound(box.angle);
     Point2l center(cvRound(box.center.x),
                  cvRound(box.center.y));
-    center.x = (center.x << XY_SHIFT) + cvRound((box.center.x - center.x)*XY_ONE);
-    center.y = (center.y << XY_SHIFT) + cvRound((box.center.y - center.y)*XY_ONE);
+    center.x = (center.x << XY_SHIFT) + cvRound((box.center.x - center.x)*static_cast<float>(XY_ONE));
+    center.y = (center.y << XY_SHIFT) + cvRound((box.center.y - center.y)*static_cast<float>(XY_ONE));
     Size2l axes(cvRound(box.size.width),
               cvRound(box.size.height));
     axes.width  = (axes.width  << (XY_SHIFT - 1)) + cvRound((box.size.width - axes.width)*(XY_ONE>>1));
@@ -1978,7 +2014,7 @@ void fillConvexPoly( InputOutputArray _img, const Point* pts, int npts,
     if( !pts || npts <= 0 )
         return;
 
-    if( line_type == CV_AA && img.depth() != CV_8U )
+    if( line_type == cv::LINE_AA && img.depth() != CV_8U )
         line_type = 8;
 
     double buf[4];
@@ -1996,7 +2032,7 @@ void fillPoly( InputOutputArray _img, const Point** pts, const int* npts, int nc
 
     Mat img = _img.getMat();
 
-    if( line_type == CV_AA && img.depth() != CV_8U )
+    if( line_type == cv::LINE_AA && img.depth() != CV_8U )
         line_type = 8;
 
     CV_Assert( pts && npts && ncontours >= 0 && 0 <= shift && shift <= XY_SHIFT );
@@ -2013,8 +2049,14 @@ void fillPoly( InputOutputArray _img, const Point** pts, const int* npts, int nc
     edges.reserve( total + 1 );
     for (i = 0; i < ncontours; i++)
     {
-        std::vector<Point2l> _pts(pts[i], pts[i] + npts[i]);
-        CollectPolyEdges(img, _pts.data(), npts[i], edges, buf, line_type, shift, offset);
+        const Point* currentContour = pts[i];
+        const int currentContourLength = npts[i];
+        if ( (currentContourLength > 0) && currentContour )
+        {
+            AutoBuffer<Point2l> _pts(currentContourLength);
+            std::copy(currentContour, currentContour+currentContourLength, _pts.data());
+            CollectPolyEdges(img, _pts.data(), npts[i], edges, buf, line_type, shift, offset);
+        }
     }
 
     FillEdgeCollection(img, edges, buf);
@@ -2027,7 +2069,7 @@ void polylines( InputOutputArray _img, const Point* const* pts, const int* npts,
 
     Mat img = _img.getMat();
 
-    if( line_type == CV_AA && img.depth() != CV_8U )
+    if( line_type == cv::LINE_AA && img.depth() != CV_8U )
         line_type = 8;
 
     CV_Assert( pts && npts && ncontours >= 0 &&
@@ -2039,8 +2081,11 @@ void polylines( InputOutputArray _img, const Point* const* pts, const int* npts,
 
     for( int i = 0; i < ncontours; i++ )
     {
-        std::vector<Point2l> _pts(pts[i], pts[i]+npts[i]);
-        PolyLine( img, _pts.data(), npts[i], isClosed, buf, thickness, line_type, shift );
+        const Point* currentContour = pts[i];
+        const int currentContourLength = npts[i];
+        AutoBuffer<Point2l> _pts(currentContourLength);
+        std::copy(currentContour, currentContour+currentContourLength, _pts.data());
+        PolyLine( img, _pts.data(), currentContourLength, isClosed, buf, thickness, line_type, shift );
     }
 }
 
@@ -2074,7 +2119,7 @@ void cv::fillPoly(InputOutputArray img, InputArrayOfArrays pts,
     for( i = 0; i < ncontours; i++ )
     {
         Mat p = pts.getMat(manyContours ? i : -1);
-        CV_Assert(p.checkVector(2, CV_32S) >= 0);
+        CV_Assert(p.checkVector(2, CV_32S) > 0);
         ptsptr[i] = p.ptr<Point>();
         npts[i] = p.rows*p.cols*p.channels()/2;
     }
@@ -2113,35 +2158,7 @@ void cv::polylines(InputOutputArray img, InputArrayOfArrays pts,
     polylines(img, (const Point**)ptsptr, npts, (int)ncontours, isClosed, color, thickness, lineType, shift);
 }
 
-namespace
-{
-using namespace cv;
 
-static void addChildContour(InputArrayOfArrays contours,
-                            size_t ncontours,
-                            const Vec4i* hierarchy,
-                            int i, std::vector<CvSeq>& seq,
-                            std::vector<CvSeqBlock>& block)
-{
-    for( ; i >= 0; i = hierarchy[i][0] )
-    {
-        Mat ci = contours.getMat(i);
-        cvMakeSeqHeaderForArray(CV_SEQ_POLYGON, sizeof(CvSeq), sizeof(Point),
-                                !ci.empty() ? (void*)ci.ptr() : 0, (int)ci.total(),
-                                &seq[i], &block[i] );
-
-        int h_next = hierarchy[i][0], h_prev = hierarchy[i][1],
-            v_next = hierarchy[i][2], v_prev = hierarchy[i][3];
-        seq[i].h_next = (0 <= h_next && h_next < (int)ncontours) ? &seq[h_next] : 0;
-        seq[i].h_prev = (0 <= h_prev && h_prev < (int)ncontours) ? &seq[h_prev] : 0;
-        seq[i].v_next = (0 <= v_next && v_next < (int)ncontours) ? &seq[v_next] : 0;
-        seq[i].v_prev = (0 <= v_prev && v_prev < (int)ncontours) ? &seq[v_prev] : 0;
-
-        if( v_next >= 0 )
-            addChildContour(contours, ncontours, hierarchy, v_next, seq, block);
-    }
-}
-}
 
 void cv::drawContours( InputOutputArray _image, InputArrayOfArrays _contours,
                    int contourIdx, const Scalar& color, int thickness,
@@ -2149,372 +2166,130 @@ void cv::drawContours( InputOutputArray _image, InputArrayOfArrays _contours,
                    int maxLevel, Point offset )
 {
     CV_INSTRUMENT_REGION();
-
-    Mat image = _image.getMat(), hierarchy = _hierarchy.getMat();
-    CvMat _cimage = cvMat(image);
-
-    size_t ncontours = _contours.total();
-    size_t i = 0, first = 0, last = ncontours;
-    std::vector<CvSeq> seq;
-    std::vector<CvSeqBlock> block;
-
-    if( !last )
-        return;
-
-    seq.resize(last);
-    block.resize(last);
-
-    for( i = first; i < last; i++ )
-        seq[i].first = 0;
-
-    if( contourIdx >= 0 )
-    {
-        CV_Assert( 0 <= contourIdx && contourIdx < (int)last );
-        first = contourIdx;
-        last = contourIdx + 1;
-    }
-
-    for( i = first; i < last; i++ )
-    {
-        Mat ci = _contours.getMat((int)i);
-        if( ci.empty() )
-            continue;
-        int npoints = ci.checkVector(2, CV_32S);
-        CV_Assert( npoints > 0 );
-        cvMakeSeqHeaderForArray( CV_SEQ_POLYGON, sizeof(CvSeq), sizeof(Point),
-                                 ci.ptr(), npoints, &seq[i], &block[i] );
-    }
-
-    if( hierarchy.empty() || maxLevel == 0 )
-        for( i = first; i < last; i++ )
-        {
-            seq[i].h_next = i < last-1 ? &seq[i+1] : 0;
-            seq[i].h_prev = i > first ? &seq[i-1] : 0;
-        }
-    else
-    {
-        size_t count = last - first;
-        CV_Assert(hierarchy.total() == ncontours && hierarchy.type() == CV_32SC4 );
-        const Vec4i* h = hierarchy.ptr<Vec4i>();
-
-        if( count == ncontours )
-        {
-            for( i = first; i < last; i++ )
-            {
-                int h_next = h[i][0], h_prev = h[i][1],
-                    v_next = h[i][2], v_prev = h[i][3];
-                seq[i].h_next = (size_t)h_next < count ? &seq[h_next] : 0;
-                seq[i].h_prev = (size_t)h_prev < count ? &seq[h_prev] : 0;
-                seq[i].v_next = (size_t)v_next < count ? &seq[v_next] : 0;
-                seq[i].v_prev = (size_t)v_prev < count ? &seq[v_prev] : 0;
-            }
-        }
-        else
-        {
-            int child = h[first][2];
-            if( child >= 0 )
-            {
-                addChildContour(_contours, ncontours, h, child, seq, block);
-                seq[first].v_next = &seq[child];
-            }
-        }
-    }
-
-    cvDrawContours( &_cimage, &seq[first], cvScalar(color), cvScalar(color), contourIdx >= 0 ?
-                   -maxLevel : maxLevel, thickness, lineType, cvPoint(offset) );
-}
-
-
-
-static const int CodeDeltas[8][2] =
-{ {1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}, {0, 1}, {1, 1} };
-
-#define CV_ADJUST_EDGE_COUNT( count, seq )  \
-    ((count) -= ((count) == (seq)->total && !CV_IS_SEQ_CLOSED(seq)))
-
-CV_IMPL void
-cvDrawContours( void* _img, CvSeq* contour,
-                CvScalar _externalColor, CvScalar _holeColor,
-                int  maxLevel, int thickness,
-                int line_type, CvPoint _offset )
-{
-    CvSeq *contour0 = contour, *h_next = 0;
-    CvTreeNodeIterator iterator;
-    std::vector<cv::PolyEdge> edges;
-    std::vector<cv::Point2l> pts;
-    cv::Scalar externalColor = _externalColor, holeColor = _holeColor;
-    cv::Mat img = cv::cvarrToMat(_img);
-    cv::Point offset = _offset;
-    double ext_buf[4], hole_buf[4];
-
-    if( line_type == CV_AA && img.depth() != CV_8U )
-        line_type = 8;
-
-    if( !contour )
-        return;
-
     CV_Assert( thickness <= MAX_THICKNESS );
+    const size_t ncontours = _contours.total();
+    if (!ncontours)
+        return;
+    CV_Assert(ncontours <= (size_t)std::numeric_limits<int>::max());
+    if (lineType == cv::LINE_AA && _image.depth() != CV_8U)
+        lineType = 8;
+    Mat image = _image.getMat();
+    Mat_<Vec4i> hierarchy = _hierarchy.getMat();
 
-    scalarToRawData( externalColor, ext_buf, img.type(), 0 );
-    scalarToRawData( holeColor, hole_buf, img.type(), 0 );
-
-    maxLevel = MAX(maxLevel, INT_MIN+2);
-    maxLevel = MIN(maxLevel, INT_MAX-1);
-
-    if( maxLevel < 0 )
+    int i = 0, end = (int)ncontours;
+    if (contourIdx >= 0)
     {
-        h_next = contour->h_next;
-        contour->h_next = 0;
-        maxLevel = -maxLevel+1;
+        CV_CheckLT(contourIdx, (int)ncontours, "contourIdx must be less than number of contours");
+        i = contourIdx;
+        end = i + 1;
     }
-
-    cvInitTreeNodeIterator( &iterator, contour, maxLevel );
-    while( (contour = (CvSeq*)cvNextTreeNode( &iterator )) != 0 )
+    std::vector<int> indexesToFill;
+    if (hierarchy.empty() || maxLevel == 0)
     {
-        CvSeqReader reader;
-        int i, count = contour->total;
-        int elem_type = CV_MAT_TYPE(contour->flags);
-        void* clr = (contour->flags & CV_SEQ_FLAG_HOLE) == 0 ? ext_buf : hole_buf;
-
-        cvStartReadSeq( contour, &reader, 0 );
-        CV_Assert(reader.ptr != NULL);
-        if( thickness < 0 )
-            pts.resize(0);
-
-        if( CV_IS_SEQ_CHAIN_CONTOUR( contour ))
-        {
-            cv::Point pt = ((CvChain*)contour)->origin;
-            cv::Point prev_pt = pt;
-            char prev_code = reader.ptr ? reader.ptr[0] : '\0';
-
-            prev_pt += offset;
-
-            for( i = 0; i < count; i++ )
-            {
-                char code;
-                CV_READ_SEQ_ELEM( code, reader );
-
-                CV_Assert( (code & ~7) == 0 );
-
-                if( code != prev_code )
-                {
-                    prev_code = code;
-                    if( thickness >= 0 )
-                        cv::ThickLine( img, prev_pt, pt, clr, thickness, line_type, 2, 0 );
-                    else
-                        pts.push_back(pt);
-                    prev_pt = pt;
-                }
-
-                pt.x += CodeDeltas[(int)code][0];
-                pt.y += CodeDeltas[(int)code][1];
-            }
-
-            if( thickness >= 0 )
-                cv::ThickLine( img, prev_pt,
-                    cv::Point(((CvChain*)contour)->origin) + offset,
-                    clr, thickness, line_type, 2, 0 );
-            else
-                cv::CollectPolyEdges(img, &pts[0], (int)pts.size(),
-                                     edges, ext_buf, line_type, 0, offset);
-        }
-        else if( CV_IS_SEQ_POLYLINE( contour ))
-        {
-            CV_Assert( elem_type == CV_32SC2 );
-            cv::Point pt1, pt2;
-            int shift = 0;
-
-            count -= !CV_IS_SEQ_CLOSED(contour);
-            { CvPoint pt_ = CV_STRUCT_INITIALIZER; CV_READ_SEQ_ELEM(pt_, reader); pt1 = pt_; }
-            pt1 += offset;
-            if( thickness < 0 )
-                pts.push_back(pt1);
-
-            for( i = 0; i < count; i++ )
-            {
-                { CvPoint pt_ = CV_STRUCT_INITIALIZER; CV_READ_SEQ_ELEM(pt_, reader); pt2 = pt_; }
-                pt2 += offset;
-                if( thickness >= 0 )
-                    cv::ThickLine( img, pt1, pt2, clr, thickness, line_type, 2, shift );
-                else
-                    pts.push_back(pt2);
-                pt1 = pt2;
-            }
-            if( thickness < 0 )
-                cv::CollectPolyEdges( img, &pts[0], (int)pts.size(),
-                                      edges, ext_buf, line_type, 0, cv::Point() );
-        }
-    }
-
-    if( thickness < 0 )
-        cv::FillEdgeCollection( img, edges, ext_buf );
-
-    if( h_next && contour0 )
-        contour0->h_next = h_next;
-}
-
-CV_IMPL CvScalar
-cvColorToScalar( double packed_color, int type )
-{
-    cv::Scalar scalar;
-
-    if( CV_MAT_DEPTH( type ) == CV_8U )
-    {
-        int icolor = cvRound( packed_color );
-        if( CV_MAT_CN( type ) > 1 )
-        {
-            scalar.val[0] = icolor & 255;
-            scalar.val[1] = (icolor >> 8) & 255;
-            scalar.val[2] = (icolor >> 16) & 255;
-            scalar.val[3] = (icolor >> 24) & 255;
-        }
-        else
-        {
-            scalar.val[0] = cv::saturate_cast<uchar>( icolor );
-            scalar.val[1] = scalar.val[2] = scalar.val[3] = 0;
-        }
-    }
-    else if( CV_MAT_DEPTH( type ) == CV_8S )
-    {
-        int icolor = cvRound( packed_color );
-        if( CV_MAT_CN( type ) > 1 )
-        {
-            scalar.val[0] = (char)icolor;
-            scalar.val[1] = (char)(icolor >> 8);
-            scalar.val[2] = (char)(icolor >> 16);
-            scalar.val[3] = (char)(icolor >> 24);
-        }
-        else
-        {
-            scalar.val[0] = cv::saturate_cast<schar>( icolor );
-            scalar.val[1] = scalar.val[2] = scalar.val[3] = 0;
-        }
+        indexesToFill.resize(end - i);
+        std::iota(indexesToFill.begin(), indexesToFill.end(), i);
     }
     else
     {
-        int cn = CV_MAT_CN( type );
-        switch( cn )
+        std::stack<int> indexes;
+        for (; i != end; ++i)
         {
-        case 1:
-            scalar.val[0] = packed_color;
-            scalar.val[1] = scalar.val[2] = scalar.val[3] = 0;
-            break;
-        case 2:
-            scalar.val[0] = scalar.val[1] = packed_color;
-            scalar.val[2] = scalar.val[3] = 0;
-            break;
-        case 3:
-            scalar.val[0] = scalar.val[1] = scalar.val[2] = packed_color;
-            scalar.val[3] = 0;
-            break;
-        default:
-            scalar.val[0] = scalar.val[1] =
-                scalar.val[2] = scalar.val[3] = packed_color;
-            break;
+            // either all from the top level or a single contour
+            if (hierarchy(i)[3] < 0 || contourIdx >= 0)
+                indexes.push(i);
+        }
+        while (!indexes.empty())
+        {
+            // get current element
+            const int cur = indexes.top();
+            indexes.pop();
+
+            //  check current element depth
+            int curLevel = -1;
+            int par = cur;
+            while (par >= 0)
+            {
+                par = hierarchy(par)[3]; // parent
+                ++curLevel;
+            }
+            if (curLevel <= maxLevel)
+            {
+                indexesToFill.push_back(cur);
+            }
+
+            int next = hierarchy(cur)[2]; // first child
+            while (next > 0)
+            {
+                indexes.push(next);
+                next = hierarchy(next)[0]; // next sibling
+            }
         }
     }
+    std::vector<Mat> contoursToFill;
+    contoursToFill.reserve(indexesToFill.size());
+    for (const int& idx : indexesToFill)
+        contoursToFill.emplace_back(_contours.getMat(idx));
 
-    return cvScalar(scalar);
+    if (thickness < 0)
+        fillPoly(image, contoursToFill, color, lineType, 0, offset);
+    else
+    {
+        double color_buf[4]{};
+        scalarToRawData(color, color_buf, _image.type(), 0);
+        for (const Mat& cnt : contoursToFill)
+        {
+            if (cnt.empty())
+                continue;
+            const int npoints = cnt.checkVector(2, CV_32S);
+            CV_Assert(npoints > 0);
+            for (int j = 0; j < npoints; ++j)
+            {
+                const bool isLastIter = j == npoints - 1;
+                const Point pt1 = cnt.at<Point>(j);
+                const Point pt2 = cnt.at<Point>(isLastIter ? 0 : j + 1);
+                cv::ThickLine(image, pt1 + offset, pt2 + offset, color_buf, thickness, lineType, 2, 0);
+            }
+        }
+    }
 }
 
-CV_IMPL int
-cvInitLineIterator( const CvArr* img, CvPoint pt1, CvPoint pt2,
-                    CvLineIterator* iterator, int connectivity,
-                    int left_to_right )
+void cv::drawFrameAxes(InputOutputArray image, InputArray cameraMatrix, InputArray distCoeffs,
+                   InputArray rvec, InputArray tvec, float length, int thickness)
 {
-    CV_Assert( iterator != 0 );
-    cv::LineIterator li(cv::cvarrToMat(img), pt1, pt2, connectivity, left_to_right!=0);
+    CV_INSTRUMENT_REGION();
 
-    iterator->err = li.err;
-    iterator->minus_delta = li.minusDelta;
-    iterator->plus_delta = li.plusDelta;
-    iterator->minus_step = li.minusStep;
-    iterator->plus_step = li.plusStep;
-    iterator->ptr = li.ptr;
+    int type = image.type();
+    int cn = CV_MAT_CN(type);
+    CV_CheckType(type, cn == 1 || cn == 3 || cn == 4,
+                 "Number of channels must be 1, 3 or 4" );
 
-    return li.count;
+    cv::Mat img = image.getMat();
+    CV_Assert(img.total() > 0);
+    CV_Assert(length > 0);
+
+    // project axes points
+    std::vector<Point3f> axesPoints;
+    axesPoints.push_back(Point3f(0, 0, 0));
+    axesPoints.push_back(Point3f(length, 0, 0));
+    axesPoints.push_back(Point3f(0, length, 0));
+    axesPoints.push_back(Point3f(0, 0, length));
+    std::vector<Point2f> imagePoints;
+    projectPoints(axesPoints, rvec, tvec, cameraMatrix, distCoeffs, imagePoints);
+
+    cv::Rect imageRect(0, 0, img.cols, img.rows);
+    bool allIn = true;
+    for (size_t i = 0; i < imagePoints.size(); i++)
+    {
+        allIn &= imageRect.contains(imagePoints[i]);
+    }
+
+    if (!allIn)
+    {
+        CV_LOG_WARNING(NULL, "Some of projected axes endpoints are out of frame. The drawn axes may be not reliable.");
+    }
+
+    // draw axes lines
+    line(image, imagePoints[0], imagePoints[1], Scalar(0, 0, 255), thickness);
+    line(image, imagePoints[0], imagePoints[2], Scalar(0, 255, 0), thickness);
+    line(image, imagePoints[0], imagePoints[3], Scalar(255, 0, 0), thickness);
 }
-
-CV_IMPL void
-cvLine( CvArr* _img, CvPoint pt1, CvPoint pt2, CvScalar color,
-        int thickness, int line_type, int shift )
-{
-    cv::Mat img = cv::cvarrToMat(_img);
-    cv::line( img, pt1, pt2, color, thickness, line_type, shift );
-}
-
-CV_IMPL void
-cvRectangle( CvArr* _img, CvPoint pt1, CvPoint pt2,
-             CvScalar color, int thickness,
-             int line_type, int shift )
-{
-    cv::Mat img = cv::cvarrToMat(_img);
-    cv::rectangle( img, pt1, pt2, color, thickness, line_type, shift );
-}
-
-CV_IMPL void
-cvCircle( CvArr* _img, CvPoint center, int radius,
-          CvScalar color, int thickness, int line_type, int shift )
-{
-    cv::Mat img = cv::cvarrToMat(_img);
-    cv::circle( img, center, radius, color, thickness, line_type, shift );
-}
-
-CV_IMPL void
-cvEllipse( CvArr* _img, CvPoint center, CvSize axes,
-           double angle, double start_angle, double end_angle,
-           CvScalar color, int thickness, int line_type, int shift )
-{
-    cv::Mat img = cv::cvarrToMat(_img);
-    cv::ellipse( img, center, axes, angle, start_angle, end_angle,
-        color, thickness, line_type, shift );
-}
-
-CV_IMPL void
-cvFillPoly( CvArr* _img, CvPoint **pts, const int *npts, int ncontours,
-            CvScalar color, int line_type, int shift )
-{
-    cv::Mat img = cv::cvarrToMat(_img);
-
-    cv::fillPoly( img, (const cv::Point**)pts, npts, ncontours, color, line_type, shift );
-}
-
-CV_IMPL void
-cvPolyLine( CvArr* _img, CvPoint **pts, const int *npts,
-            int ncontours, int closed, CvScalar color,
-            int thickness, int line_type, int shift )
-{
-    cv::Mat img = cv::cvarrToMat(_img);
-
-    cv::polylines( img, (const cv::Point**)pts, npts, ncontours,
-                   closed != 0, color, thickness, line_type, shift );
-}
-
-CV_IMPL void
-cvPutText( CvArr* _img, const char *text, CvPoint org, const CvFont *_font, CvScalar color )
-{
-    cv::Mat img = cv::cvarrToMat(_img);
-    CV_Assert( text != 0 && _font != 0);
-    cv::putText( img, text, org, _font->font_face, (_font->hscale+_font->vscale)*0.5,
-                color, _font->thickness, _font->line_type,
-                CV_IS_IMAGE(_img) && ((IplImage*)_img)->origin != 0 );
-}
-
-
-CV_IMPL void
-cvInitFont( CvFont *font, int font_face, double hscale, double vscale,
-            double shear, int thickness, int line_type )
-{
-    CV_Assert( font != 0 && hscale > 0 && vscale > 0 && thickness >= 0 );
-
-    font->ascii = 0;
-    font->font_face = font_face;
-    font->hscale = (float)hscale;
-    font->vscale = (float)vscale;
-    font->thickness = thickness;
-    font->shear = (float)shear;
-    font->greek = font->cyrillic = 0;
-    font->line_type = line_type;
-}
-
-/* End of file. */

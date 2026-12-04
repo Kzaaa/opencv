@@ -6,6 +6,7 @@
 // Third party copyrights are property of their respective owners.
 
 #include "test_precomp.hpp"
+#include "npy_blob.hpp"
 
 namespace opencv_test { namespace {
 
@@ -35,6 +36,57 @@ TEST(NMS, Accuracy)
 
     for(size_t i = 0; i < indices.size(); i++)
         ASSERT_EQ(indices[i], ref_indices[i]);
+}
+
+TEST(BatchedNMS, Accuracy)
+{
+    //reference results obtained using tf.image.non_max_suppression with iou_threshold=0.5
+    std::string dataPath = findDataFile("dnn/batched_nms_reference.yml");
+    FileStorage fs(dataPath, FileStorage::READ);
+
+    std::vector<Rect> bboxes;
+    std::vector<float> scores;
+    std::vector<int> idxs;
+    std::vector<int> ref_indices;
+
+    fs["boxes"] >> bboxes;
+    fs["probs"] >> scores;
+    fs["idxs"] >> idxs;
+    fs["output"] >> ref_indices;
+
+    const float nms_thresh = .5f;
+    const float score_thresh = .05f;
+    std::vector<int> indices;
+    cv::dnn::NMSBoxesBatched(bboxes, scores, idxs, score_thresh, nms_thresh, indices);
+
+    ASSERT_EQ(ref_indices.size(), indices.size());
+
+    std::sort(indices.begin(), indices.end());
+    std::sort(ref_indices.begin(), ref_indices.end());
+
+    for(size_t i = 0; i < indices.size(); i++)
+        ASSERT_EQ(indices[i], ref_indices[i]);
+}
+
+TEST(BatchedNMS, NegativeCoordinates)
+{
+    // boxes of different classes that only touch at one corner
+    std::vector<Rect2d> bboxes = { Rect2d(0, 0, 10, 10), Rect2d(-10, -10, 10, 10) };
+    std::vector<float> scores = { 0.9f, 0.8f };
+    std::vector<int> class_ids = { 0, 1 };
+    std::vector<int> indices;
+
+    cv::dnn::NMSBoxesBatched(bboxes, scores, class_ids, 0.5f, 0.5f, indices);
+
+    ASSERT_EQ(2u, indices.size());
+
+    // all coordinates negative, int Rect overload
+    std::vector<Rect> int_bboxes = { Rect(-12, -12, 10, 10), Rect(-12, -12, 10, 10) };
+    indices.clear();
+
+    cv::dnn::NMSBoxesBatched(int_bboxes, scores, class_ids, 0.5f, 0.5f, indices);
+
+    ASSERT_EQ(2u, indices.size());
 }
 
 TEST(SoftNMS, Accuracy)
@@ -72,6 +124,27 @@ TEST(SoftNMS, Accuracy)
     {
         EXPECT_NEAR(updated_scores[i], ref_updated_scores[i], 1e-7);
     }
+}
+
+// Test NMS -> Reshape with zero detections using ONNX model.
+// NMS with dynamic output shapes is only supported by the new engine.
+TEST(NMS, ZeroDetections_Reshape)
+{
+
+    std::string onnxmodel = findDataFile("dnn/onnx/models/nms_reshape_empty.onnx");
+    cv::dnn::Net net = cv::dnn::readNetFromONNX(onnxmodel);
+    ASSERT_FALSE(net.empty());
+
+    Mat boxes = blobFromNPY(findDataFile("dnn/onnx/data/input_nms_reshape_empty_0.npy"));
+    Mat scores = blobFromNPY(findDataFile("dnn/onnx/data/input_nms_reshape_empty_1.npy"));
+    net.setInput(boxes, "boxes");
+    net.setInput(scores, "scores");
+
+    std::vector<Mat> outs;
+    net.forward(outs, std::vector<String>{"output"});
+    ASSERT_EQ(outs.size(), (size_t)1);
+    Mat ref = blobFromNPY(findDataFile("dnn/onnx/data/output_nms_reshape_empty.npy"));
+    normAssert(ref, outs[0], "NMS_ZeroDetections_Reshape");
 }
 
 }} // namespace

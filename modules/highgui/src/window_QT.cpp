@@ -124,45 +124,124 @@ Qt::ConnectionType autoBlockingConnection() {
       : Qt::DirectConnection;
 }
 
-CV_IMPL CvFont cvFontQt(const char* nameFont, int pointSize,CvScalar color,int weight,int style, int spacing)
+cv::QtFont cv::fontQt(const String& nameFont, int pointSize, Scalar color, int weight, int style, int spacing)
 {
-    /*
-    //nameFont   <- only Qt
-    //CvScalar color   <- only Qt (blue_component, green_component, red\_component[, alpha_component])
-    int         font_face;//<- style in Qt
-    const int*  ascii;
-    const int*  greek;
-    const int*  cyrillic;
-    float       hscale, vscale;
-    float       shear;
-    int         thickness;//<- weight in Qt
-    float       dx;//spacing letter in Qt (0 default) in pixel
-    int         line_type;//<- pointSize in Qt
-    */
-    CvFont f = {nameFont,color,style,NULL,NULL,NULL,0,0,0,weight, (float)spacing, pointSize};
-    return f;
+    QtFont res = {
+        nameFont.c_str(), color, style, NULL, NULL, NULL, 0,0,0, weight, (float)spacing, pointSize
+    };
+    return res;
 }
 
-
-CV_IMPL void cvAddText(const CvArr* img, const char* text, CvPoint org, CvFont* font)
+void cv::addText( const Mat& img, const String& text, Point org, const QtFont& font)
 {
-    if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
 
-    QMetaObject::invokeMethod(guiMainThread,
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    QMetaObject::invokeMethod(
+        guiMainThread,
         "putText",
         autoBlockingConnection(),
-        Q_ARG(void*, (void*) img),
-        Q_ARG(QString,QString::fromUtf8(text)),
+        Q_ARG(Mat, img),
+        Q_ARG(QString,QString::fromUtf8(text.c_str())),
         Q_ARG(QPoint, QPoint(org.x,org.y)),
-        Q_ARG(void*,(void*) font));
+        Q_ARG(void*,(void*)&font)
+    );
 }
 
+void cv::addText( const Mat& img, const String& text, Point org, const String& nameFont,
+        int pointSize, Scalar color, int weight, int style, int spacing)
+{
+    cv::QtFont f = cv::fontQt(nameFont.c_str(), pointSize, color, weight, style, spacing);
+    cv::addText(img, text, org, f);
+}
+
+void cv::displayStatusBar(const String& name,  const String& text, int delayms)
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "displayStatusBar",
+        autoBlockingConnection(),
+        Q_ARG(QString, QString(name.c_str())),
+        Q_ARG(QString, QString(text.c_str())),
+        Q_ARG(int, delayms));
+
+}
+
+void cv::displayOverlay(const String& name,  const String& text, int delayms)
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "displayInfo",
+        autoBlockingConnection(),
+        Q_ARG(QString, QString(name.c_str())),
+        Q_ARG(QString, QString(text.c_str())),
+        Q_ARG(int, delayms));
+}
+
+//Yannick Verdie
+//This function is experimental and some functions (such as cvSet/getWindowProperty will not work)
+//We recommend not using this function for now
+int cv::startLoop(int (*pt2Func)(int argc, char *argv[]), int argc, char* argv[])
+{
+    multiThreads = true;
+    QFuture<int> future = QtConcurrent::run(pt2Func, argc, argv);
+    return guiMainThread->start();
+}
+
+void cv::stopLoop()
+{
+    qApp->exit();
+}
+
+void cv::saveWindowParameters(const String& windowName)
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "saveWindowParameters",
+        autoBlockingConnection(),
+        Q_ARG(QString, QString(windowName.c_str())));
+}
+
+void cv::loadWindowParameters(const String& windowName)
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "loadWindowParameters",
+        autoBlockingConnection(),
+        Q_ARG(QString, QString(windowName.c_str())));
+
+}
+
+int cv::createButton(const String& button_name, ButtonCallback on_change, void* userdata, int button_type , bool initial_button_state  )
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "addButton",
+        autoBlockingConnection(),
+        Q_ARG(QString, QString(button_name.c_str())),
+        Q_ARG(int,  button_type),
+        Q_ARG(int, initial_button_state ? 1 : 0),
+        Q_ARG(void*, (void*)on_change),
+        Q_ARG(void*, userdata));
+
+    return 1;//dummy value
+}
 
 double cvGetRatioWindow_QT(const char* name)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     double result = -1;
     QMetaObject::invokeMethod(guiMainThread,
@@ -176,7 +255,7 @@ double cvGetRatioWindow_QT(const char* name)
 
 double cvGetPropVisible_QT(const char* name) {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     double result = 0;
 
@@ -193,7 +272,7 @@ void cvSetRatioWindow_QT(const char* name,double prop_value)
 {
 
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "setRatioWindow",
@@ -205,7 +284,7 @@ void cvSetRatioWindow_QT(const char* name,double prop_value)
 double cvGetPropWindow_QT(const char* name)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     double result = -1;
     QMetaObject::invokeMethod(guiMainThread,
@@ -221,7 +300,7 @@ double cvGetPropWindow_QT(const char* name)
 void cvSetPropWindow_QT(const char* name,double prop_value)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "setPropWindow",
@@ -238,15 +317,15 @@ void setWindowTitle_QT(const String& winname, const String& title)
     QMetaObject::invokeMethod(guiMainThread,
         "setWindowTitle",
         autoBlockingConnection(),
-        Q_ARG(QString, QString(winname.c_str())),
-        Q_ARG(QString, QString(title.c_str())));
+        Q_ARG(QString, QString::fromUtf8(winname.c_str())),
+        Q_ARG(QString, QString::fromUtf8(title.c_str())));
 }
 
 
 void cvSetModeWindow_QT(const char* name, double prop_value)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "toggleFullScreen",
@@ -255,17 +334,17 @@ void cvSetModeWindow_QT(const char* name, double prop_value)
         Q_ARG(double, prop_value));
 }
 
-CvRect cvGetWindowRect_QT(const char* name)
+cv::Rect cvGetWindowRect_QT(const char* name)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
-    CvRect result = cvRect(-1, -1, -1, -1);
+    cv::Rect result(-1, -1, -1, -1);
 
     QMetaObject::invokeMethod(guiMainThread,
         "getWindowRect",
         autoBlockingConnection(),
-        Q_RETURN_ARG(CvRect, result),
+        Q_RETURN_ARG(cv::Rect, result),
         Q_ARG(QString, QString(name)));
 
     return result;
@@ -274,7 +353,7 @@ CvRect cvGetWindowRect_QT(const char* name)
 double cvGetModeWindow_QT(const char* name)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     double result = -1;
 
@@ -287,60 +366,7 @@ double cvGetModeWindow_QT(const char* name)
     return result;
 }
 
-
-CV_IMPL void cvDisplayOverlay(const char* name, const char* text, int delayms)
-{
-    if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
-
-    QMetaObject::invokeMethod(guiMainThread,
-        "displayInfo",
-        autoBlockingConnection(),
-        Q_ARG(QString, QString(name)),
-        Q_ARG(QString, QString(text)),
-        Q_ARG(int, delayms));
-}
-
-
-CV_IMPL void cvSaveWindowParameters(const char* name)
-{
-    if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
-
-    QMetaObject::invokeMethod(guiMainThread,
-        "saveWindowParameters",
-        autoBlockingConnection(),
-        Q_ARG(QString, QString(name)));
-}
-
-
-CV_IMPL void cvLoadWindowParameters(const char* name)
-{
-    if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
-
-    QMetaObject::invokeMethod(guiMainThread,
-        "loadWindowParameters",
-        autoBlockingConnection(),
-        Q_ARG(QString, QString(name)));
-}
-
-
-CV_IMPL void cvDisplayStatusBar(const char* name, const char* text, int delayms)
-{
-    if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
-
-    QMetaObject::invokeMethod(guiMainThread,
-        "displayStatusBar",
-        autoBlockingConnection(),
-        Q_ARG(QString, QString(name)),
-        Q_ARG(QString, QString(text)),
-        Q_ARG(int, delayms));
-}
-
-
-CV_IMPL int cvWaitKey(int delay)
+int waitKeyImpl(int delay)
 {
     int result = -1;
 
@@ -414,24 +440,6 @@ CV_IMPL int cvWaitKey(int delay)
     return result;
 }
 
-
-//Yannick Verdie
-//This function is experimental and some functions (such as cvSet/getWindowProperty will not work)
-//We recommend not using this function for now
-CV_IMPL int cvStartLoop(int (*pt2Func)(int argc, char *argv[]), int argc, char* argv[])
-{
-    multiThreads = true;
-    QFuture<int> future = QtConcurrent::run(pt2Func, argc, argv);
-    return guiMainThread->start();
-}
-
-
-CV_IMPL void cvStopLoop()
-{
-    qApp->exit();
-}
-
-
 static CvWindow* icvFindWindowByName(QString name)
 {
     CvWindow* window = 0;
@@ -492,12 +500,12 @@ static CvTrackbar* icvFindTrackBarByName(const char* name_trackbar, const char* 
         QPointer<CvWindow> w = icvFindWindowByName(nameWinQt);
 
         if (!w)
-            CV_Error(CV_StsNullPtr, "NULL window handler");
+            CV_Error(cv::Error::StsNullPtr, "NULL window handler");
 
-        if (w->param_gui_mode == CV_GUI_NORMAL)
+        if (w->param_gui_mode == cv::WINDOW_GUI_NORMAL)
             return (CvTrackbar*) icvFindBarByName(w->myBarLayout, nameQt, type_CvTrackbar);
 
-        if (w->param_gui_mode == CV_GUI_EXPANDED)
+        if (w->param_gui_mode == cv::WINDOW_GUI_EXPANDED)
         {
             CvBar* result = icvFindBarByName(w->myBarLayout, nameQt, type_CvTrackbar);
 
@@ -545,15 +553,7 @@ static int icvInitSystem(int* c, char** v)
     return 0;
 }
 
-
-CV_IMPL int cvInitSystem(int, char**)
-{
-    icvInitSystem(&parameterSystemC, parameterSystemV);
-    return 0;
-}
-
-
-CV_IMPL int cvNamedWindow(const char* name, int flags)
+int namedWindowImpl(const char* name, int flags)
 {
     if (!guiMainThread)
         guiMainThread = new GuiReceiver;
@@ -562,20 +562,20 @@ CV_IMPL int cvNamedWindow(const char* name, int flags)
         QMetaObject::invokeMethod(guiMainThread,
         "createWindow",
         Qt::BlockingQueuedConnection,  // block so that we can do useful stuff once we confirm it is created
-        Q_ARG(QString, QString(name)),
+        Q_ARG(QString, QString::fromUtf8(name)),
         Q_ARG(int, flags));
      } else {
-        guiMainThread->createWindow(QString(name), flags);
+        guiMainThread->createWindow(QString::fromUtf8(name), flags);
      }
 
     return 1; //Dummy value - probably should return the result of the invocation.
 }
 
 
-CV_IMPL void cvDestroyWindow(const char* name)
+void destroyWindowImpl(const char* name)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "destroyWindow",
@@ -584,7 +584,7 @@ CV_IMPL void cvDestroyWindow(const char* name)
 }
 
 
-CV_IMPL void cvDestroyAllWindows()
+void destroyAllWindowsImpl()
 {
     if (!guiMainThread)
         return;
@@ -595,28 +595,10 @@ CV_IMPL void cvDestroyAllWindows()
 }
 
 
-CV_IMPL void* cvGetWindowHandle(const char* name)
-{
-    if (!name)
-        CV_Error( CV_StsNullPtr, "NULL name string" );
-
-    return (void*) icvFindWindowByName(QLatin1String(name));
-}
-
-
-CV_IMPL const char* cvGetWindowName(void* window_handle)
-{
-    if( !window_handle )
-        CV_Error( CV_StsNullPtr, "NULL window handler" );
-
-    return ((CvWindow*)window_handle)->objectName().toLatin1().data();
-}
-
-
-CV_IMPL void cvMoveWindow(const char* name, int x, int y)
+void moveWindowImpl(const char* name, int x, int y)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
     QMetaObject::invokeMethod(guiMainThread,
         "moveWindow",
         autoBlockingConnection(),
@@ -625,10 +607,10 @@ CV_IMPL void cvMoveWindow(const char* name, int x, int y)
         Q_ARG(int, y));
 }
 
-CV_IMPL void cvResizeWindow(const char* name, int width, int height)
+void resizeWindowImpl(const char* name, int width, int height)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
     QMetaObject::invokeMethod(guiMainThread,
         "resizeWindow",
         autoBlockingConnection(),
@@ -638,10 +620,10 @@ CV_IMPL void cvResizeWindow(const char* name, int width, int height)
 }
 
 
-CV_IMPL int cvCreateTrackbar2(const char* name_bar, const char* window_name, int* val, int count, CvTrackbarCallback2 on_notify, void* userdata)
+int createTrackbar2Impl(const char* name_bar, const char* window_name, int* val, int count, CvTrackbarCallback2 on_notify, void* userdata)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "addSlider2",
@@ -656,53 +638,7 @@ CV_IMPL int cvCreateTrackbar2(const char* name_bar, const char* window_name, int
     return 1; //dummy value
 }
 
-
-CV_IMPL int cvStartWindowThread()
-{
-    return 0;
-}
-
-
-CV_IMPL int cvCreateTrackbar(const char* name_bar, const char* window_name, int* value, int count, CvTrackbarCallback on_change)
-{
-    if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
-
-    QMetaObject::invokeMethod(guiMainThread,
-        "addSlider",
-        autoBlockingConnection(),
-        Q_ARG(QString, QString(name_bar)),
-        Q_ARG(QString, QString(window_name)),
-        Q_ARG(void*, (void*)value),
-        Q_ARG(int, count),
-        Q_ARG(void*, (void*)on_change));
-
-    return 1; //dummy value
-}
-
-
-CV_IMPL int cvCreateButton(const char* button_name, CvButtonCallback on_change, void* userdata, int button_type, int initial_button_state)
-{
-    if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
-
-    if (initial_button_state < 0 || initial_button_state > 1)
-        return 0;
-
-    QMetaObject::invokeMethod(guiMainThread,
-        "addButton",
-        autoBlockingConnection(),
-        Q_ARG(QString, QString(button_name)),
-        Q_ARG(int,  button_type),
-        Q_ARG(int, initial_button_state),
-        Q_ARG(void*, (void*)on_change),
-        Q_ARG(void*, userdata));
-
-    return 1;//dummy value
-}
-
-
-CV_IMPL int cvGetTrackbarPos(const char* name_bar, const char* window_name)
+int getTrackbarPosImpl(const char* name_bar, const char* window_name)
 {
     int result = -1;
 
@@ -715,7 +651,7 @@ CV_IMPL int cvGetTrackbarPos(const char* name_bar, const char* window_name)
 }
 
 
-CV_IMPL void cvSetTrackbarPos(const char* name_bar, const char* window_name, int pos)
+void setTrackbarPosImpl(const char* name_bar, const char* window_name, int pos)
 {
     QPointer<CvTrackbar> t = icvFindTrackBarByName(name_bar, window_name);
 
@@ -724,7 +660,7 @@ CV_IMPL void cvSetTrackbarPos(const char* name_bar, const char* window_name, int
 }
 
 
-CV_IMPL void cvSetTrackbarMax(const char* name_bar, const char* window_name, int maxval)
+void setTrackbarMaxImpl(const char* name_bar, const char* window_name, int maxval)
 {
     QPointer<CvTrackbar> t = icvFindTrackBarByName(name_bar, window_name);
     if (t)
@@ -734,7 +670,7 @@ CV_IMPL void cvSetTrackbarMax(const char* name_bar, const char* window_name, int
 }
 
 
-CV_IMPL void cvSetTrackbarMin(const char* name_bar, const char* window_name, int minval)
+void setTrackbarMinImpl(const char* name_bar, const char* window_name, int minval)
 {
     QPointer<CvTrackbar> t = icvFindTrackBarByName(name_bar, window_name);
     if (t)
@@ -745,19 +681,19 @@ CV_IMPL void cvSetTrackbarMin(const char* name_bar, const char* window_name, int
 
 
 /* assign callback for mouse events */
-CV_IMPL void cvSetMouseCallback(const char* window_name, CvMouseCallback on_mouse, void* param)
+void setMouseCallbackImpl(const char* window_name, CvMouseCallback on_mouse, void* param)
 {
     QPointer<CvWindow> w = icvFindWindowByName(QLatin1String(window_name));
 
     if (!w)
-        CV_Error(CV_StsNullPtr, "NULL window handler");
+        CV_Error(cv::Error::StsNullPtr, "NULL window handler");
 
     w->setMouseCallBack(on_mouse, param);
 
 }
 
 
-CV_IMPL void cvShowImage(const char* name, const CvArr* arr)
+void showImageImpl(const char* name, InputArray arr)
 {
     if (!guiMainThread)
         guiMainThread = new GuiReceiver;
@@ -766,21 +702,21 @@ CV_IMPL void cvShowImage(const char* name, const CvArr* arr)
         QMetaObject::invokeMethod(guiMainThread,
             "showImage",
              autoBlockingConnection(),
-             Q_ARG(QString, QString(name)),
-             Q_ARG(void*, (void*)arr)
+             Q_ARG(QString, QString::fromUtf8(name)),
+             Q_ARG(cv::InputArray, arr)
         );
      } else {
-        guiMainThread->showImage(QString(name), (void*)arr);
+        guiMainThread->showImage(QString::fromUtf8(name), arr);
      }
 }
 
 
 #ifdef HAVE_QT_OPENGL
 
-CV_IMPL void cvSetOpenGlDrawCallback(const char* window_name, CvOpenGlDrawCallback callback, void* userdata)
+void setOpenGLDrawCallbackImpl(const char* window_name, CvOpenGlDrawCallback callback, void* userdata)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "setOpenGlDrawCallback",
@@ -791,10 +727,57 @@ CV_IMPL void cvSetOpenGlDrawCallback(const char* window_name, CvOpenGlDrawCallba
 }
 
 
-CV_IMPL void cvSetOpenGlContext(const char* window_name)
+void setOpenGLFreeCallbackImpl(const char* window_name, CvOpenGlFreeCallback callback)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "setOpenGlFreeCallback",
+        autoBlockingConnection(),
+        Q_ARG(QString, QString(window_name)),
+        Q_ARG(void*, (void*)callback));
+}
+
+
+CvOpenGlDrawCallback getOpenGLDrawCallbackImpl(const char* window_name)
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    void* callback;
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "getOpenGlDrawCallback",
+        autoBlockingConnection(),
+        Q_RETURN_ARG(void*, callback),
+        Q_ARG(QString, QString(window_name)));
+
+    return (CvOpenGlDrawCallback)callback;
+}
+
+
+void* getOpenGLUserDataImpl(const char* window_name)
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
+
+    void* data;
+
+    QMetaObject::invokeMethod(guiMainThread,
+        "getOpenGlUserData",
+        autoBlockingConnection(),
+        Q_RETURN_ARG(void*, data),
+        Q_ARG(QString, QString(window_name)));
+
+    return data;
+}
+
+
+void setOpenGLContextImpl(const char* window_name)
+{
+    if (!guiMainThread)
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "setOpenGlContext",
@@ -803,10 +786,10 @@ CV_IMPL void cvSetOpenGlContext(const char* window_name)
 }
 
 
-CV_IMPL void cvUpdateWindow(const char* window_name)
+void updateWindowImpl(const char* window_name)
 {
     if (!guiMainThread)
-        CV_Error( CV_StsNullPtr, "NULL guiReceiver (please create a window)" );
+        CV_Error( cv::Error::StsNullPtr, "NULL guiReceiver (please create a window)" );
 
     QMetaObject::invokeMethod(guiMainThread,
         "updateWindow",
@@ -854,14 +837,17 @@ GuiReceiver::GuiReceiver() : bTimeOut(false), nb_windows(0)
 
 void GuiReceiver::isLastWindow()
 {
-    if (--nb_windows <= 0)
+    if (qApp->quitOnLastWindowClosed())
     {
-        delete guiMainThread;//delete global_control_panel too
-        guiMainThread = NULL;
-
-        if (!doesExternalQAppExist)
+        if (--nb_windows <= 0)
         {
-            qApp->quit();
+            delete guiMainThread; // delete global_control_panel too
+            guiMainThread = NULL;
+
+            if (doesExternalQAppExist)
+            {
+                qApp->quit();
+            }
         }
     }
 }
@@ -877,19 +863,14 @@ GuiReceiver::~GuiReceiver()
 }
 
 
-void GuiReceiver::putText(void* arr, QString text, QPoint org, void* arg2)
+void GuiReceiver::putText(cv::Mat& mat, QString text, QPoint org, void* arg2)
 {
-    CV_Assert(arr);
-
-    CvMat* mat, stub;
-    mat = cvGetMat(arr, &stub);
-
-    int nbChannelOriginImage = cvGetElemType(mat);
+    int nbChannelOriginImage = mat.type();
     if (nbChannelOriginImage != CV_8UC3) return; //for now, font works only with 8UC3
 
-    QImage qimg(mat->data.ptr, mat->cols, mat->rows, mat->step, QImage::Format_RGB888);
+    QImage qimg(mat.data, mat.cols, mat.rows, mat.step, QImage::Format_RGB888);
 
-    CvFont* font = (CvFont*)arg2;
+    QtFont* font = (QtFont*)arg2;
 
     QPainter qp(&qimg);
     if (font)
@@ -939,7 +920,7 @@ double GuiReceiver::getRatioWindow(QString name)
 
 void GuiReceiver::setRatioWindow(QString name, double arg2)
 {
-    QPointer<CvWindow> w = icvFindWindowByName( name.toLatin1().data() );
+    QPointer<CvWindow> w = icvFindWindowByName(name);
 
     if (!w)
         return;
@@ -989,7 +970,7 @@ void GuiReceiver::setWindowTitle(QString name, QString title)
 
     if (!w)
     {
-        cvNamedWindow(name.toLatin1().data());
+        namedWindowImpl(name.toUtf8().constData());
         w = icvFindWindowByName(name);
     }
 
@@ -999,12 +980,12 @@ void GuiReceiver::setWindowTitle(QString name, QString title)
     w->setWindowTitle(title);
 }
 
-CvRect GuiReceiver::getWindowRect(QString name)
+cv::Rect GuiReceiver::getWindowRect(QString name)
 {
     QPointer<CvWindow> w = icvFindWindowByName(name);
 
     if (!w)
-        return cvRect(-1, -1, -1, -1);
+        return cv::Rect(-1, -1, -1, -1);
 
     return w->getWindowRect();
 }
@@ -1016,7 +997,7 @@ double GuiReceiver::isFullScreen(QString name)
     if (!w)
         return -1;
 
-    return w->isFullScreen() ? CV_WINDOW_FULLSCREEN : CV_WINDOW_NORMAL;
+    return w->isFullScreen() ? cv::WINDOW_FULLSCREEN : cv::WINDOW_NORMAL;
 }
 
 
@@ -1036,17 +1017,17 @@ void GuiReceiver::toggleFullScreen(QString name, double arg2)
 void GuiReceiver::createWindow(QString name, int flags)
 {
     if (!qApp)
-        CV_Error(CV_StsNullPtr, "NULL session handler" );
+        CV_Error(cv::Error::StsNullPtr, "NULL session handler" );
 
     // Check the name in the storage
-    if (icvFindWindowByName(name.toLatin1().data()))
+    if (icvFindWindowByName(name))
     {
         return;
     }
 
     nb_windows++;
     new CvWindow(name, flags);
-    cvWaitKey(1);
+    waitKeyImpl(1);
 }
 
 
@@ -1074,27 +1055,22 @@ void GuiReceiver::displayStatusBar(QString name, QString text, int delayms)
 }
 
 
-void GuiReceiver::showImage(QString name, void* arr)
+void GuiReceiver::showImage(QString name, _InputArray arr)
 {
     QPointer<CvWindow> w = icvFindWindowByName(name);
 
     if (!w) //as observed in the previous implementation (W32, GTK), create a new window is the pointer returned is null
     {
-        cvNamedWindow(name.toLatin1().data());
+        namedWindowImpl(name.toUtf8().constData());
         w = icvFindWindowByName(name);
     }
 
-    if (!w || !arr)
+    if (!w || arr.empty())
         return; // keep silence here.
 
     if (w->isOpenGl())
     {
-        CvMat* mat, stub;
-
-        mat = cvGetMat(arr, &stub);
-
-        cv::Mat im = cv::cvarrToMat(mat);
-        cv::imshow(name.toUtf8().data(), im);
+        cv::imshow(name.toUtf8().data(), arr);
     }
     else
     {
@@ -1127,7 +1103,7 @@ void GuiReceiver::destroyWindow(QString name)
 void GuiReceiver::destroyAllWindow()
 {
     if (!qApp)
-        CV_Error(CV_StsNullPtr, "NULL session handler" );
+        CV_Error(cv::Error::StsNullPtr, "NULL session handler" );
 
     if (multiThreads)
     {
@@ -1228,7 +1204,7 @@ void GuiReceiver::addButton(QString button_name, int button_type, int initial_bu
     // unset buttonbar flag
     button_type = button_type & ~cv::QT_NEW_BUTTONBAR;
 
-    b->addButton(button_name, (CvButtonCallback) on_change, userdata, button_type, initial_button_state);
+    b->addButton(button_name, (ButtonCallback) on_change, userdata, button_type, initial_button_state);
 }
 
 
@@ -1256,7 +1232,7 @@ void GuiReceiver::addSlider2(QString bar_name, QString window_name, void* value,
         return;
 
     if (count <= 0) //count is the max value of the slider, so must be bigger than 0
-        CV_Error(CV_StsNullPtr, "Max value of the slider must be bigger than 0" );
+        CV_Error(cv::Error::StsNullPtr, "Max value of the slider must be bigger than 0" );
 
     CvWindow::addSlider2(w, bar_name, (int*)value, count, (CvTrackbarCallback2) on_change, userdata);
 }
@@ -1286,10 +1262,10 @@ void GuiReceiver::addSlider(QString bar_name, QString window_name, void* value, 
         return;
 
     if (!value)
-        CV_Error(CV_StsNullPtr, "NULL value pointer" );
+        CV_Error(cv::Error::StsNullPtr, "NULL value pointer" );
 
     if (count <= 0) //count is the max value of the slider, so must be bigger than 0
-        CV_Error(CV_StsNullPtr, "Max value of the slider must be bigger than 0" );
+        CV_Error(cv::Error::StsNullPtr, "Max value of the slider must be bigger than 0" );
 
     CvWindow::addSlider(w, bar_name, (int*)value, count, (CvTrackbarCallback) on_change);
 }
@@ -1307,6 +1283,34 @@ void GuiReceiver::setOpenGlDrawCallback(QString name, void* callback, void* user
 
     if (w)
         w->setOpenGlDrawCallback((CvOpenGlDrawCallback) callback, userdata);
+}
+
+void GuiReceiver::setOpenGlFreeCallback(QString name, void* callback)
+{
+    QPointer<CvWindow> w = icvFindWindowByName(name);
+
+    if (w)
+        w->setOpenGlFreeCallback((CvOpenGlDrawCallback)callback);
+}
+
+void* GuiReceiver::getOpenGlDrawCallback(QString name)
+{
+    QPointer<CvWindow> w = icvFindWindowByName(name);
+
+    if (!w)
+        return nullptr;
+
+    return reinterpret_cast<void*>(w->getOpenGlDrawCallback());
+}
+
+void* GuiReceiver::getOpenGlUserData(QString name)
+{
+    QPointer<CvWindow> w = icvFindWindowByName(name);
+
+    if (!w)
+        return nullptr;
+
+    return w->getOpenGlUserData();
 }
 
 void GuiReceiver::setOpenGlContext(QString name)
@@ -1491,7 +1495,7 @@ void CvButtonbar::setLabel()
 }
 
 
-void CvButtonbar::addButton(QString name, CvButtonCallback call, void* userdata,  int button_type, int initial_button_state)
+void CvButtonbar::addButton(QString name, cv::ButtonCallback call, void* userdata,  int button_type, int initial_button_state)
 {
     QString button_name = name;
 
@@ -1500,13 +1504,13 @@ void CvButtonbar::addButton(QString name, CvButtonCallback call, void* userdata,
 
     QPointer<QAbstractButton> button;
 
-    if (button_type == CV_PUSH_BUTTON)
+    if (button_type == cv::QT_PUSH_BUTTON)
         button = (QAbstractButton*) new CvPushButton(this, button_name,call, userdata);
 
-    if (button_type == CV_CHECKBOX)
+    if (button_type == cv::QT_CHECKBOX)
         button = (QAbstractButton*) new CvCheckBox(this, button_name,call, userdata, initial_button_state);
 
-    if (button_type == CV_RADIOBOX)
+    if (button_type == cv::QT_RADIOBOX)
     {
         button = (QAbstractButton*) new CvRadioButton(this, button_name,call, userdata, initial_button_state);
         group_button->addButton(button);
@@ -1514,7 +1518,7 @@ void CvButtonbar::addButton(QString name, CvButtonCallback call, void* userdata,
 
     if (button)
     {
-        if (button_type == CV_PUSH_BUTTON)
+        if (button_type == cv::QT_PUSH_BUTTON)
             QObject::connect(button, SIGNAL(clicked(bool)), button, SLOT(callCallBack(bool)));
         else
             QObject::connect(button, SIGNAL(toggled(bool)), button, SLOT(callCallBack(bool)));
@@ -1529,7 +1533,7 @@ void CvButtonbar::addButton(QString name, CvButtonCallback call, void* userdata,
 
 
 //buttons here
-CvPushButton::CvPushButton(CvButtonbar* arg1, QString arg2, CvButtonCallback arg3, void* arg4)
+CvPushButton::CvPushButton(CvButtonbar* arg1, QString arg2, ButtonCallback arg3, void* arg4)
 {
     myparent = arg1;
     button_name = arg2;
@@ -1551,7 +1555,7 @@ void CvPushButton::callCallBack(bool checked)
 }
 
 
-CvCheckBox::CvCheckBox(CvButtonbar* arg1, QString arg2, CvButtonCallback arg3, void* arg4, int initial_button_state)
+CvCheckBox::CvCheckBox(CvButtonbar* arg1, QString arg2, ButtonCallback arg3, void* arg4, int initial_button_state)
 {
     myparent = arg1;
     button_name = arg2;
@@ -1574,7 +1578,7 @@ void CvCheckBox::callCallBack(bool checked)
 }
 
 
-CvRadioButton::CvRadioButton(CvButtonbar* arg1, QString arg2, CvButtonCallback arg3, void* arg4, int initial_button_state)
+CvRadioButton::CvRadioButton(CvButtonbar* arg1, QString arg2, ButtonCallback arg3, void* arg4, int initial_button_state)
 {
     myparent = arg1;
     button_name = arg2;
@@ -1675,6 +1679,7 @@ CvWinProperties::~CvWinProperties()
 
 CvWindow::CvWindow(QString name, int arg2)
 {
+    Q_INIT_RESOURCE(window_QT);
     type = type_CvWindow;
 
     param_flags = arg2 & 0x0000000F;
@@ -1701,19 +1706,19 @@ CvWindow::CvWindow(QString name, int arg2)
 
     //3: my view
 #ifndef HAVE_QT_OPENGL
-    if (arg2 & CV_WINDOW_OPENGL)
-        CV_Error( CV_OpenGlNotSupported, "Library was built without OpenGL support" );
+    if (arg2 & cv::WINDOW_OPENGL)
+        CV_Error( cv::Error::OpenGlNotSupported, "Library was built without OpenGL support" );
     mode_display = CV_MODE_NORMAL;
 #else
-    mode_display = arg2 & CV_WINDOW_OPENGL ? CV_MODE_OPENGL : CV_MODE_NORMAL;
+    mode_display = arg2 & cv::WINDOW_OPENGL ? CV_MODE_OPENGL : CV_MODE_NORMAL;
     if (mode_display == CV_MODE_OPENGL)
-        param_gui_mode = CV_GUI_NORMAL;
+        param_gui_mode = cv::WINDOW_GUI_NORMAL;
 #endif
     createView();
 
     //4: shortcuts and actions
     //5: toolBar and statusbar
-    if (param_gui_mode == CV_GUI_EXPANDED)
+    if (param_gui_mode == cv::WINDOW_GUI_EXPANDED)
     {
         createActions();
         createShortcuts();
@@ -1722,28 +1727,27 @@ CvWindow::CvWindow(QString name, int arg2)
         createStatusBar();
     }
 
+    myView->getWidget()->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+
     //Now attach everything
     if (myToolBar)
-        myGlobalLayout->addWidget(myToolBar, Qt::AlignCenter);
+        myGlobalLayout->addWidget(myToolBar);
 
-    myGlobalLayout->addWidget(myView->getWidget(), Qt::AlignCenter);
+    myGlobalLayout->addWidget(myView->getWidget());
 
-    myGlobalLayout->addLayout(myBarLayout, Qt::AlignCenter);
+    myGlobalLayout->addLayout(myBarLayout);
 
     if (myStatusBar)
-        myGlobalLayout->addWidget(myStatusBar, Qt::AlignCenter);
+        myGlobalLayout->addWidget(myStatusBar);
 
     setLayout(myGlobalLayout);
     show();
 }
 
-
 CvWindow::~CvWindow()
 {
-    if (guiMainThread)
-        guiMainThread->isLastWindow();
+    delete myView;
 }
-
 
 void CvWindow::setMouseCallBack(CvMouseCallback callback, void* param)
 {
@@ -1815,12 +1819,12 @@ void CvWindow::setRatio(int flags)
     myView->setRatio(flags);
 }
 
-CvRect CvWindow::getWindowRect()
+cv::Rect CvWindow::getWindowRect()
 {
     QWidget* view = myView->getWidget();
     QRect local_rc = view->geometry(); // http://doc.qt.io/qt-5/application-windows.html#window-geometry
     QPoint global_pos = /*view->*/mapToGlobal(QPoint(local_rc.x(), local_rc.y()));
-    return cvRect(global_pos.x(), global_pos.y(), local_rc.width(), local_rc.height());
+    return cv::Rect(global_pos.x(), global_pos.y(), local_rc.width(), local_rc.height());
 }
 
 int CvWindow::getPropWindow()
@@ -1836,13 +1840,13 @@ void CvWindow::setPropWindow(int flags)
 
     switch(flags)
     {
-    case CV_WINDOW_NORMAL:
+    case cv::WINDOW_NORMAL:
         myGlobalLayout->setSizeConstraint(QLayout::SetMinAndMaxSize);
         param_flags = flags;
 
         break;
 
-    case CV_WINDOW_AUTOSIZE:
+    case cv::WINDOW_AUTOSIZE:
         myGlobalLayout->setSizeConstraint(QLayout::SetFixedSize);
         param_flags = flags;
 
@@ -1855,14 +1859,14 @@ void CvWindow::setPropWindow(int flags)
 
 void CvWindow::toggleFullScreen(int flags)
 {
-    if (isFullScreen() && flags == CV_WINDOW_NORMAL)
+    if (isFullScreen() && flags == cv::WINDOW_NORMAL)
     {
         showTools();
         showNormal();
         return;
     }
 
-    if (!isFullScreen() && flags == CV_WINDOW_FULLSCREEN)
+    if (!isFullScreen() && flags == cv::WINDOW_FULLSCREEN)
     {
         hideTools();
         showFullScreen();
@@ -1871,7 +1875,7 @@ void CvWindow::toggleFullScreen(int flags)
 }
 
 
-void CvWindow::updateImage(void* arr)
+void CvWindow::updateImage(InputArray arr)
 {
     myView->updateImage(arr);
 }
@@ -1964,6 +1968,24 @@ void CvWindow::setOpenGlDrawCallback(CvOpenGlDrawCallback callback, void* userda
 }
 
 
+void CvWindow::setOpenGlFreeCallback(CvOpenGlFreeCallback callback)
+{
+    myView->setOpenGlFreeCallback(callback);
+}
+
+
+CvOpenGlDrawCallback CvWindow::getOpenGlDrawCallback()
+{
+    return myView->getOpenGlDrawCallback();
+}
+
+
+void* CvWindow::getOpenGlUserData()
+{
+    return myView->getOpenGlUserData();
+}
+
+
 void CvWindow::makeCurrentOpenGlContext()
 {
     myView->makeCurrentOpenGlContext();
@@ -2012,9 +2034,9 @@ void CvWindow::createGlobalLayout()
 #endif
     setMinimumSize(1, 1);
 
-    if (param_flags == CV_WINDOW_AUTOSIZE)
+    if (param_flags == cv::WINDOW_AUTOSIZE)
         myGlobalLayout->setSizeConstraint(QLayout::SetFixedSize);
-    else if (param_flags == CV_WINDOW_NORMAL)
+    else if (param_flags == cv::WINDOW_NORMAL)
         myGlobalLayout->setSizeConstraint(QLayout::SetMinAndMaxSize);
 }
 
@@ -2131,8 +2153,6 @@ void CvWindow::createToolBar()
 {
     myToolBar = new QToolBar(this);
     myToolBar->setFloatable(false); //is not a window
-    myToolBar->setFixedHeight(28);
-    myToolBar->setMinimumWidth(1);
 
     foreach (QAction *a, vect_QActions)
         myToolBar->addAction(a);
@@ -2143,7 +2163,6 @@ void CvWindow::createStatusBar()
 {
     myStatusBar = new QStatusBar(this);
     myStatusBar->setSizeGripEnabled(false);
-    myStatusBar->setFixedHeight(20);
     myStatusBar->setMinimumWidth(1);
     myStatusBar_msg = new QLabel;
 
@@ -2258,6 +2277,15 @@ void CvWindow::keyPressEvent(QKeyEvent *evnt)
     }
 
     QWidget::keyPressEvent(evnt);
+}
+
+
+void CvWindow::closeEvent(QCloseEvent* evnt)
+{
+    QWidget::closeEvent(evnt);
+
+    if (guiMainThread)
+        guiMainThread->isLastWindow();
 }
 
 
@@ -2463,23 +2491,23 @@ void OCVViewPort::icvmouseHandler(QMouseEvent* evnt, type_mouse_event category, 
     // icvmouseHandler called with flags == 0 where it really need.
     //flags = 0;
     if(modifiers & Qt::ShiftModifier)
-        flags |= CV_EVENT_FLAG_SHIFTKEY;
+        flags |= cv::EVENT_FLAG_SHIFTKEY;
     if(modifiers & Qt::ControlModifier)
-        flags |= CV_EVENT_FLAG_CTRLKEY;
+        flags |= cv::EVENT_FLAG_CTRLKEY;
     if(modifiers & Qt::AltModifier)
-        flags |= CV_EVENT_FLAG_ALTKEY;
+        flags |= cv::EVENT_FLAG_ALTKEY;
 
     if(buttons & Qt::LeftButton)
-        flags |= CV_EVENT_FLAG_LBUTTON;
+        flags |= cv::EVENT_FLAG_LBUTTON;
     if(buttons & Qt::RightButton)
-        flags |= CV_EVENT_FLAG_RBUTTON;
+        flags |= cv::EVENT_FLAG_RBUTTON;
     if(buttons & Qt_MiddleButton)
-        flags |= CV_EVENT_FLAG_MBUTTON;
+        flags |= cv::EVENT_FLAG_MBUTTON;
 
     if (cv_event == -1) {
         if (category == mouse_wheel) {
             QWheelEvent *we = (QWheelEvent *) evnt;
-            cv_event = ((wheelEventOrientation(we) == Qt::Vertical) ? CV_EVENT_MOUSEWHEEL : CV_EVENT_MOUSEHWHEEL);
+            cv_event = ((wheelEventOrientation(we) == Qt::Vertical) ? cv::EVENT_MOUSEWHEEL : cv::EVENT_MOUSEHWHEEL);
             flags |= (wheelEventDelta(we) & 0xffff)<<16;
             return;
         }
@@ -2487,18 +2515,18 @@ void OCVViewPort::icvmouseHandler(QMouseEvent* evnt, type_mouse_event category, 
         {
         case Qt::LeftButton:
             cv_event = tableMouseButtons[category][0];
-            flags |= CV_EVENT_FLAG_LBUTTON;
+            flags |= cv::EVENT_FLAG_LBUTTON;
             break;
         case Qt::RightButton:
             cv_event = tableMouseButtons[category][1];
-            flags |= CV_EVENT_FLAG_RBUTTON;
+            flags |= cv::EVENT_FLAG_RBUTTON;
             break;
         case Qt_MiddleButton:
             cv_event = tableMouseButtons[category][2];
-            flags |= CV_EVENT_FLAG_MBUTTON;
+            flags |= cv::EVENT_FLAG_MBUTTON;
             break;
         default:
-            cv_event = CV_EVENT_MOUSEMOVE;
+            cv_event = cv::EVENT_MOUSEMOVE;
         }
     }
 }
@@ -2514,7 +2542,7 @@ void OCVViewPort::icvmouseProcessing(QPointF pt, int cv_event, int flags)
 // DefaultViewPort
 
 
-DefaultViewPort::DefaultViewPort(CvWindow* arg, int arg2) : QGraphicsView(arg), OCVViewPort(), image2Draw_mat(0)
+DefaultViewPort::DefaultViewPort(CvWindow* arg, int arg2) : QGraphicsView(arg), OCVViewPort()
 {
     centralWidget = arg;
     param_keepRatio = arg2;
@@ -2538,20 +2566,21 @@ DefaultViewPort::DefaultViewPort(CvWindow* arg, int arg2) : QGraphicsView(arg), 
     //no border
     setStyleSheet( "QGraphicsView { border-style: none; }" );
 
-    image2Draw_mat = cvCreateMat(viewport()->height(), viewport()->width(), CV_8UC3);
-    cvZero(image2Draw_mat);
+    image2Draw_mat = Mat::zeros(viewport()->height(), viewport()->width(), CV_8UC3);
 
     nbChannelOriginImage = 0;
 
     setInteractive(false);
     setMouseTracking(true); //receive mouse event everytime
+
+    // #13657 Tab key disables arrow keys
+    // #20215 QT backend: cv::waitKey() and cv::waitKeyEx() do not capture arrow keys once you click on the image or press TAB
+    setFocusPolicy(Qt::NoFocus);
 }
 
 
 DefaultViewPort::~DefaultViewPort()
 {
-    if (image2Draw_mat)
-        cvReleaseMat(&image2Draw_mat);
 }
 
 
@@ -2603,7 +2632,7 @@ void DefaultViewPort::setRatio(int flags)
         return;
 
     //if valid flags
-    if (flags == CV_WINDOW_FREERATIO || flags == CV_WINDOW_KEEPRATIO)
+    if (flags == cv::WINDOW_FREERATIO || flags == cv::WINDOW_KEEPRATIO)
     {
         centralWidget->param_ratio_mode = flags;
         param_keepRatio = flags;
@@ -2613,36 +2642,23 @@ void DefaultViewPort::setRatio(int flags)
 }
 
 
-void DefaultViewPort::updateImage(const CvArr* arr)
+void DefaultViewPort::updateImage(InputArray arr)
 {
-    CV_Assert(arr);
+    Mat mat = arr.getMat();
 
-    CvMat* mat, stub;
-    int origin = 0;
-
-    if (CV_IS_IMAGE_HDR(arr))
-        origin = ((IplImage*)arr)->origin;
-
-    mat = cvGetMat(arr, &stub);
-
-    if (!image2Draw_mat || !CV_ARE_SIZES_EQ(image2Draw_mat, mat))
+    if (!image2Draw_mat.empty() || image2Draw_mat.size() != mat.size())
     {
-        if (image2Draw_mat)
-            cvReleaseMat(&image2Draw_mat);
-
-        //the image in ipl (to do a deep copy with cvCvtColor)
-        image2Draw_mat = cvCreateMat(mat->rows, mat->cols, CV_8UC3);
-        image2Draw_qt = QImage(image2Draw_mat->data.ptr, image2Draw_mat->cols, image2Draw_mat->rows, image2Draw_mat->step, QImage::Format_RGB888);
+        image2Draw_mat.create(mat.rows, mat.cols, CV_8UC3);
+        image2Draw_qt = QImage(image2Draw_mat.data, image2Draw_mat.cols, image2Draw_mat.rows, image2Draw_mat.step, QImage::Format_RGB888);
 
         //use to compute mouse coordinate, I need to update the ratio here and in resizeEvent
-        ratioX = width() / float(image2Draw_mat->cols);
-        ratioY = height() / float(image2Draw_mat->rows);
+        ratioX = width() / float(image2Draw_mat.cols);
+        ratioY = height() / float(image2Draw_mat.rows);
         updateGeometry();
     }
 
-    nbChannelOriginImage = cvGetElemType(mat);
-    CV_Assert(origin == 0);
-    convertToShow(cv::cvarrToMat(mat), image2Draw_mat);
+    nbChannelOriginImage = mat.type();
+    convertToShow(mat, image2Draw_mat);
     viewport()->update();
 }
 
@@ -2660,19 +2676,37 @@ void DefaultViewPort::startDisplayInfo(QString text, int delayms)
 
 void DefaultViewPort::setOpenGlDrawCallback(CvOpenGlDrawCallback /*callback*/, void* /*userdata*/)
 {
-    CV_Error(CV_OpenGlNotSupported, "Window doesn't support OpenGL");
+    CV_Error(cv::Error::OpenGlNotSupported, "Window doesn't support OpenGL");
+}
+
+
+void DefaultViewPort::setOpenGlFreeCallback(CvOpenGlFreeCallback /*callback*/)
+{
+    CV_Error(cv::Error::OpenGlNotSupported, "Window doesn't support OpenGL");
+}
+
+
+CvOpenGlDrawCallback DefaultViewPort::getOpenGlDrawCallback()
+{
+    CV_Error(cv::Error::OpenGlNotSupported, "Window doesn't support OpenGL");
+}
+
+
+void* DefaultViewPort::getOpenGlUserData()
+{
+    CV_Error(cv::Error::OpenGlNotSupported, "Window doesn't support OpenGL");
 }
 
 
 void DefaultViewPort::makeCurrentOpenGlContext()
 {
-    CV_Error(CV_OpenGlNotSupported, "Window doesn't support OpenGL");
+    CV_Error(cv::Error::OpenGlNotSupported, "Window doesn't support OpenGL");
 }
 
 
 void DefaultViewPort::updateGl()
 {
-    CV_Error(CV_OpenGlNotSupported, "Window doesn't support OpenGL");
+    CV_Error(cv::Error::OpenGlNotSupported, "Window doesn't support OpenGL");
 }
 
 
@@ -2775,7 +2809,7 @@ void DefaultViewPort::saveView()
             return;
         }
 
-        CV_Error(CV_StsNullPtr, "file extension not recognized, please choose between JPG, JPEG, BMP or PNG");
+        CV_Error(cv::Error::StsNullPtr, "file extension not recognized, please choose between JPG, JPEG, BMP or PNG");
     }
 }
 
@@ -2811,12 +2845,12 @@ void DefaultViewPort::resizeEvent(QResizeEvent* evnt)
     controlImagePosition();
 
     //use to compute mouse coordinate, I need to update the ratio here and in resizeEvent
-    ratioX = width() / float(image2Draw_mat->cols);
-    ratioY = height() / float(image2Draw_mat->rows);
+    ratioX = width() / float(image2Draw_mat.cols);
+    ratioY = height() / float(image2Draw_mat.rows);
 
-    if (param_keepRatio == CV_WINDOW_KEEPRATIO)//to keep the same aspect ratio
+    if (param_keepRatio == cv::WINDOW_KEEPRATIO)//to keep the same aspect ratio
     {
-        QSize newSize = QSize(image2Draw_mat->cols, image2Draw_mat->rows);
+        QSize newSize = QSize(image2Draw_mat.cols, image2Draw_mat.rows);
         newSize.scale(evnt->size(), Qt::KeepAspectRatio);
 
         //imageWidth/imageHeight = newWidth/newHeight +/- epsilon
@@ -2947,12 +2981,7 @@ void DefaultViewPort::stopDisplayInfo()
 {
     timerDisplay->stop();
     drawInfo = false;
-}
-
-
-inline bool DefaultViewPort::isSameSize(IplImage* img1, IplImage* img2)
-{
-    return img1->width == img2->width && img1->height == img2->height;
+    viewport()->update();
 }
 
 
@@ -3060,8 +3089,8 @@ void DefaultViewPort::icvmouseProcessing(QPointF pt, int cv_event, int flags)
 
 QSize DefaultViewPort::sizeHint() const
 {
-    if(image2Draw_mat)
-        return QSize(image2Draw_mat->cols, image2Draw_mat->rows);
+    if(!image2Draw_mat.empty())
+        return QSize(image2Draw_mat.cols, image2Draw_mat.rows);
     else
         return QGraphicsView::sizeHint();
 }
@@ -3069,7 +3098,7 @@ QSize DefaultViewPort::sizeHint() const
 
 void DefaultViewPort::draw2D(QPainter *painter)
 {
-    image2Draw_qt = QImage(image2Draw_mat->data.ptr, image2Draw_mat->cols, image2Draw_mat->rows,image2Draw_mat->step,QImage::Format_RGB888);
+    image2Draw_qt = QImage(image2Draw_mat.data, image2Draw_mat.cols, image2Draw_mat.rows,image2Draw_mat.step,QImage::Format_RGB888);
     painter->drawImage(QRect(0,0,viewport()->width(),viewport()->height()), image2Draw_qt, QRect(0,0, image2Draw_qt.width(), image2Draw_qt.height()) );
 }
 
@@ -3086,25 +3115,38 @@ void DefaultViewPort::drawStatusBar()
 //  if (mouseCoordinate.x()>=0 && mouseCoordinate.y()>=0)
     {
         QRgb rgbValue = image2Draw_qt.pixel(mouseCoordinate);
+        const QPalette colorPalette{ QApplication::palette(this) };
 
-        if (nbChannelOriginImage==CV_8UC3 )
+        const QColor normalTextColor = colorPalette.brush(QPalette::WindowText).color();
+        const QString textColorName = normalTextColor.name();
+
+
+        if (nbChannelOriginImage==CV_8UC3)
         {
-            centralWidget->myStatusBar_msg->setText(tr("<font color='black'>(x=%1, y=%2) ~ </font>")
+            const int r_half = normalTextColor.red() >> 1;
+            const int g_half = normalTextColor.green() >> 1;
+            const int b_half = normalTextColor.blue() >> 1;
+            const QColor red = QColor(255, g_half, b_half);
+            const QColor green = QColor(r_half, 255, b_half);
+            const QColor blue = QColor(r_half, g_half, 255);
+            centralWidget->myStatusBar_msg->setText(tr("<font color=%1>(x=%2, y=%3) ~ </font>")
+                .arg(textColorName)
                 .arg(mouseCoordinate.x())
                 .arg(mouseCoordinate.y())+
-                tr("<font color='red'>R:%3 </font>").arg(qRed(rgbValue))+//.arg(value.val[0])+
-                tr("<font color='green'>G:%4 </font>").arg(qGreen(rgbValue))+//.arg(value.val[1])+
-                tr("<font color='blue'>B:%5</font>").arg(qBlue(rgbValue))//.arg(value.val[2])
+                tr("<font color=%4>R:%5 </font>").arg(red.name()).arg(qRed(rgbValue))+
+                tr("<font color=%6>G:%7 </font>").arg(green.name()).arg(qGreen(rgbValue))+
+                tr("<font color=%8>B:%9</font>").arg(blue.name()).arg(qBlue(rgbValue))
                 );
         }
 
         if (nbChannelOriginImage==CV_8UC1)
         {
             //all the channel have the same value (because of cv::cvtColor(GRAY=>RGB)), so only the r channel is dsplayed
-            centralWidget->myStatusBar_msg->setText(tr("<font color='black'>(x=%1, y=%2) ~ </font>")
+            centralWidget->myStatusBar_msg->setText(tr("<font color=%1>(x=%2, y=%3) ~ </font>")
+                .arg(textColorName)
                 .arg(mouseCoordinate.x())
                 .arg(mouseCoordinate.y())+
-                tr("<font color='grey'>L:%3 </font>").arg(qRed(rgbValue))
+                tr("<font color='grey'>L:%4 </font>").arg(qRed(rgbValue))
                 );
         }
     }
@@ -3270,11 +3312,15 @@ void DefaultViewPort::setSize(QSize /*size_*/)
 OpenGlViewPort::OpenGlViewPort(QWidget* _parent) : OpenCVQtWidgetBase(_parent), OCVViewPort(), size(-1, -1)
 {
     glDrawCallback = 0;
+    glFreeCallback = 0;
     glDrawData = 0;
 }
 
 OpenGlViewPort::~OpenGlViewPort()
 {
+    // Fire the free callback so user GL resources are released (parity with GTK/w32).
+    if (glFreeCallback && glDrawData)
+        glFreeCallback(glDrawData);
 }
 
 QWidget* OpenGlViewPort::getWidget()
@@ -3300,7 +3346,7 @@ void OpenGlViewPort::setRatio(int /*flags*/)
 {
 }
 
-void OpenGlViewPort::updateImage(const CvArr* /*arr*/)
+void OpenGlViewPort::updateImage(InputArray /*arr*/)
 {
 }
 
@@ -3312,6 +3358,21 @@ void OpenGlViewPort::setOpenGlDrawCallback(CvOpenGlDrawCallback callback, void* 
 {
     glDrawCallback = callback;
     glDrawData = userdata;
+}
+
+void OpenGlViewPort::setOpenGlFreeCallback(CvOpenGlFreeCallback callback)
+{
+    glFreeCallback = callback;
+}
+
+CvOpenGlDrawCallback OpenGlViewPort::getOpenGlDrawCallback()
+{
+    return glDrawCallback;
+}
+
+void* OpenGlViewPort::getOpenGlUserData()
+{
+    return glDrawData;
 }
 
 void OpenGlViewPort::makeCurrentOpenGlContext()

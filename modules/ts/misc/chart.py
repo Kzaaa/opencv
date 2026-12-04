@@ -1,12 +1,53 @@
 #!/usr/bin/env python
+""" OpenCV performance test results charts generator.
 
-from __future__ import print_function
+This script formats results of a performance test as a table or a series of tables according to test
+parameters.
+
+### Description
+
+Performance data is stored in the GTest log file created by performance tests. Default name is
+`test_details.xml`. It can be changed with the `--gtest_output=xml:<location>/<filename>.xml` test
+option. See https://github.com/opencv/opencv/wiki/HowToUsePerfTests for more details.
+
+Script accepts an XML with performance test results as an input. Only one test (aka testsuite)
+containing multiple cases (aka testcase) with different parameters can be used. Test should have 2
+or more parameters, for example resolution (640x480), data type (8UC1), mode (NORM_TYPE), etc.
+Parameters #2 and #1 will be used as table row and column by default, this mapping can be changed
+with `-x` and `-y` options. Parameter combination besides the two selected for row and column will
+be represented as a separate table. I.e. one table (RES x TYPE) for `NORM_L1`, another for
+`NORM_L2`, etc.
+
+Test can be selected either by using `--gtest_filter` option when running the test, or by using the
+`--filter` script option.
+
+### Options:
+
+-f REGEX, --filter=REGEX    - regular expression used to select a test
+-x ROW, -y COL              - choose different parameters for rows and columns
+-u UNITS, --units=UNITS     - units for output values (s, ms (default), us, ns or ticks)
+-m NAME, --metric=NAME      - output metric (mean, median, stddev, etc.)
+-o FMT, --output=FMT        - output format ('txt', 'html' or 'auto')
+
+### Example:
+
+./chart.py -f sum opencv_perf_core.xml
+
+Geometric mean for
+sum::Size_MatType::(Y, X)
+
+ X\Y  127x61  640x480 1280x720 1920x1080
+8UC1  0.03 ms 1.21 ms 3.61 ms   8.11 ms
+8UC4  0.10 ms 3.56 ms 10.67 ms 23.90 ms
+32FC1 0.05 ms 1.77 ms 5.23 ms  11.72 ms
+"""
+
 import testlog_parser, sys, os, xml, re
 from table_formatter import *
 from optparse import OptionParser
 
-cvsize_re = re.compile("^\d+x\d+$")
-cvtype_re = re.compile("^(CV_)(8U|8S|16U|16S|32S|32F|64F)(C\d{1,3})?$")
+cvsize_re = re.compile(r"^\d+x\d+$")
+cvtype_re = re.compile(r"^(CV_)(8U|8S|16U|16S|32S|32F|64F)(C\d{1,3})?$")
 
 def keyselector(a):
     if cvsize_re.match(a):
@@ -180,7 +221,7 @@ if __name__ == "__main__":
         exit(1)
 
     for i in range(argsnum):
-        arglists[i] = sorted([str(key) for key in arglists[i].iterkeys()], key=alphanum_keyselector)
+        arglists[i] = sorted([str(key) for key in arglists[i].keys()], key=alphanum_keyselector)
 
     if options.generateHtml and options.format != "moinwiki":
         htmlPrintHeader(sys.stdout, "Report %s for %s" % (args[0], sname))
@@ -206,7 +247,7 @@ if __name__ == "__main__":
                 stests.append(pair)
 
         tbl = table(metrix_table[options.metric][0] + " for\n" + getTestWideName(sname, indexes, arglists, x, y))
-        tbl.newColumn("x", "X\Y")
+        tbl.newColumn("x", r"X\Y")
         for col in arglists[y]:
             tbl.newColumn(col, col, align="center")
         for row in arglists[x]:

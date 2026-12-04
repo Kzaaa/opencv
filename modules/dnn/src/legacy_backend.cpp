@@ -6,13 +6,13 @@
 
 #include "legacy_backend.hpp"
 
-#include "op_halide.hpp"
 #include "op_inf_engine.hpp"
 #include "ie_ngraph.hpp"
 #include "op_vkcom.hpp"
 #include "op_cuda.hpp"
 #include "op_webnn.hpp"
 #include "op_timvx.hpp"
+#include "op_cann.hpp"
 
 namespace cv {
 namespace dnn {
@@ -23,7 +23,7 @@ BackendNode::BackendNode(int backendId)
     : backendId(backendId)
 {}
 
-BackendNode::~BackendNode() {};
+BackendNode::~BackendNode() {}
 
 BackendWrapper::BackendWrapper(int backendId, int targetId)
     : backendId(backendId)
@@ -62,24 +62,13 @@ Ptr<BackendWrapper> wrapMat(int backendId, int targetId, cv::Mat& m)
         else
             CV_Error(Error::StsNotImplemented, "Unknown/unsupported target identifier");
     }
-    else if (backendId == DNN_BACKEND_HALIDE)
-    {
-        CV_Assert(haveHalide());
-#ifdef HAVE_HALIDE
-        return Ptr<BackendWrapper>(new HalideBackendWrapper(targetId, m));
-#endif  // HAVE_HALIDE
-    }
     else if (backendId == DNN_BACKEND_INFERENCE_ENGINE_NN_BUILDER_2019)
     {
         CV_ERROR_DNN_BACKEND_INFERENCE_ENGINE_NN_BUILDER_2019;
     }
     else if (backendId == DNN_BACKEND_INFERENCE_ENGINE_NGRAPH)
     {
-#ifdef HAVE_DNN_NGRAPH
-        return Ptr<BackendWrapper>(new NgraphBackendWrapper(targetId, m));
-#else
-        CV_Error(Error::StsNotImplemented, "This OpenCV version is built without support of OpenVINO / Inference Engine + nGraph");
-#endif
+        CV_Assert(0 && "Internal error: DNN_BACKEND_INFERENCE_ENGINE_NGRAPH must be implemented through inheritance");
     }
     else if (backendId == DNN_BACKEND_WEBNN)
     {
@@ -101,14 +90,27 @@ Ptr<BackendWrapper> wrapMat(int backendId, int targetId, cv::Mat& m)
         CV_Assert(haveCUDA());
 
 #ifdef HAVE_CUDA
-        switch (targetId)
+        CV_CheckType(m.depth(), m.depth() == CV_32F || m.depth() == CV_8S || m.depth() == CV_8U || m.depth() == CV_32S || m.depth() == CV_64S || m.depth() == CV_Bool, "Unsupported type for CUDA");
+        CV_Assert(IS_DNN_CUDA_TARGET(targetId));
+        switch (m.depth())
         {
-        case DNN_TARGET_CUDA:
-            return CUDABackendWrapperFP32::create(m);
-        case DNN_TARGET_CUDA_FP16:
-            return CUDABackendWrapperFP16::create(m);
+        case CV_32F:
+            if (targetId == DNN_TARGET_CUDA_FP16)
+                return CUDABackendWrapperFP16::create(m);
+            else
+                return CUDABackendWrapperFP32::create(m);
+        case CV_8S:
+            return CUDABackendWrapperINT8::create(m);
+        case CV_8U:
+            return CUDABackendWrapperUINT8::create(m);
+        case CV_32S:
+            return CUDABackendWrapperINT32::create(m);
+        case CV_64S:
+            return CUDABackendWrapperINT64::create(m);
+        case CV_Bool:
+            return CUDABackendWrapperBOOL::create(m);
         default:
-            CV_Assert(IS_DNN_CUDA_TARGET(targetId));
+            CV_Error(Error::BadDepth, "Unsupported mat type for CUDA");
         }
 #endif
     }
@@ -118,6 +120,10 @@ Ptr<BackendWrapper> wrapMat(int backendId, int targetId, cv::Mat& m)
 #ifdef HAVE_TIMVX
         return Ptr<BackendWrapper>(new TimVXBackendWrapper(m));
 #endif  // HAVE_TIMVX
+    }
+    else if (backendId == DNN_BACKEND_CANN)
+    {
+        CV_Assert(0 && "Internal error: DNN_BACKEND_CANN must be implemented through inheritance");
     }
     else
         CV_Error(Error::StsNotImplemented, "Unknown backend identifier");

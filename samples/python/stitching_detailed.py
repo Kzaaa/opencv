@@ -40,15 +40,19 @@ try:
 except AttributeError:
     print("SIFT not available")
 try:
-    FEATURES_FIND_CHOICES['brisk'] = cv.BRISK_create
+    cv.xfeatures2d_BRISK.create() # check if the function can be called
+    FEATURES_FIND_CHOICES['brisk'] = cv.xfeatures2d_BRISK.create
 except AttributeError:
     print("BRISK not available")
 try:
-    FEATURES_FIND_CHOICES['akaze'] = cv.AKAZE_create
+    cv.xfeatures2d_AKAZE.create() # check if the function can be called
+    FEATURES_FIND_CHOICES['akaze'] = cv.xfeatures2d_AKAZE.create
 except AttributeError:
     print("AKAZE not available")
 
 SEAM_FIND_CHOICES = OrderedDict()
+SEAM_FIND_CHOICES['gc_color'] = cv.detail_GraphCutSeamFinder('COST_COLOR')
+SEAM_FIND_CHOICES['gc_colorgrad'] = cv.detail_GraphCutSeamFinder('COST_COLOR_GRAD')
 SEAM_FIND_CHOICES['dp_color'] = cv.detail_DpSeamFinder('COLOR')
 SEAM_FIND_CHOICES['dp_colorgrad'] = cv.detail_DpSeamFinder('COLOR_GRAD')
 SEAM_FIND_CHOICES['voronoi'] = cv.detail.SeamFinder_createDefault(cv.detail.SeamFinder_VORONOI_SEAM)
@@ -93,10 +97,8 @@ parser.add_argument(
 )
 parser.add_argument(
     '--try_cuda',
-    action='store',
-    default=False,
+    action='store_true',
     help="Try to use CUDA. The default value is no. All default values are for CPU mode.",
-    type=bool, dest='try_cuda'
 )
 parser.add_argument(
     '--work_megapix', action='store', default=0.6,
@@ -274,7 +276,6 @@ def get_compensator(args):
 def main():
     args = parser.parse_args()
     img_names = args.img_names
-    print(img_names)
     work_megapix = args.work_megapix
     seam_megapix = args.seam_megapix
     compose_megapix = args.compose_megapix
